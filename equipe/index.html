@@ -10,8 +10,8 @@
 <meta name="supabase-key" content="sb_publishable_sQOzzt2lNsfQQA7LEy87hA_OQkEqpOj">
 <meta name="color-scheme" content="light dark">
 <title>Área da equipe · Staff</title>
-<link rel="stylesheet" href="painel.css?v=c5072d3d90">
-<link rel="stylesheet" href="online.css?v=c5072d3d90">
+<link rel="stylesheet" href="painel.css?v=df941bebf9">
+<link rel="stylesheet" href="online.css?v=df941bebf9">
 <link rel="icon" href="../assets/img/favicon_staff-2-58x58.png">
 </head>
 <body class="sem-login">
@@ -104,6 +104,7 @@
     <button type="button" role="tab" class="aba" id="tab-venc" aria-selected="false" aria-controls="aba-venc" tabindex="-1">Certificados</button>
     <button type="button" role="tab" class="aba" id="tab-robo" aria-selected="false" aria-controls="aba-robo" tabindex="-1">Robô de notas</button>
     <button type="button" role="tab" class="aba" id="tab-equipe" aria-selected="false" aria-controls="aba-equipe" tabindex="-1" hidden>Equipe</button>
+    <button type="button" role="tab" class="aba" id="tab-sped" aria-selected="false" aria-controls="aba-sped" tabindex="-1">SPED</button>
   </div>
 </nav>
 
@@ -418,6 +419,62 @@
     <p>Pastas no Drive: <code>FISCAL\XML\ANO\MÊS\</code> com <code>NF-e ENTRADA</code>, <code>NF-e SAIDA</code>, <code>CT-e</code>, <code>NFS-e PRESTADAS</code> e <code>NFS-e TOMADAS</code>, e a planilha <code>indice-notas.csv</code> com todas as notas.</p>
   </details>
 </div>
+<div id="aba-sped" role="tabpanel" aria-labelledby="tab-sped" hidden>
+  <section class="sped-topo">
+    <div>
+      <h2 class="pn-titulo">Robô do SPED</h2>
+      <p class="pn-frase" id="sp-frase">Carregando…</p>
+      <p class="mini">Salve o TXT gerado na Domínio (EFD ICMS/IPI ou EFD Contribuições) na sua pasta do Drive:
+        <code>DIVERSOS\HUGO\CLAUDE CODE\ROBO SPED\ENTRADA\SEU NOME</code>. O robô confere, valida no programa da Receita e
+        mostra aqui. A transmissão só acontece depois que o Hugo autoriza e assina com o certificado.</p>
+    </div>
+    <div class="sped-acoes">
+      <button type="button" class="btn btn-sec" id="sp-processar">Processar agora</button>
+      <button type="button" class="btn btn-laranja" id="sp-autorizar" hidden disabled>Autorizar transmissão</button>
+    </div>
+  </section>
+  <section class="pn-indicadores sped-ind" aria-label="Situação dos arquivos">
+    <button type="button" class="ind" data-sp-filtro="atencao"><span class="ind-n" id="sp-n-atencao">–</span><span class="ind-t">com erro ou recusados</span></button>
+    <button type="button" class="ind" data-sp-filtro="pronto"><span class="ind-n" id="sp-n-pronto">–</span><span class="ind-t">validados, aguardando autorização</span></button>
+    <button type="button" class="ind" data-sp-filtro="andamento"><span class="ind-n" id="sp-n-andamento">–</span><span class="ind-t">na fila ou em andamento</span></button>
+    <button type="button" class="ind" data-sp-filtro="transmitido"><span class="ind-n" id="sp-n-transmitido">–</span><span class="ind-t">transmitidos</span></button>
+  </section>
+  <section class="painel-lista">
+    <div class="filtros">
+      <label class="campo"><span>Situação</span>
+        <select id="sp-situacao">
+          <option value="">Todas</option><option value="atencao">Com erro ou recusados</option>
+          <option value="pronto">Aguardando autorização</option><option value="andamento">Na fila / em andamento</option>
+          <option value="transmitido">Transmitidos</option>
+        </select>
+      </label>
+      <label class="campo"><span>Quem enviou</span><select id="sp-pessoa"><option value="">Todos</option></select></label>
+      <label class="campo"><span>Competência</span><select id="sp-comp"><option value="">Todas</option></select></label>
+      <label class="campo"><span>Tipo</span>
+        <select id="sp-tipo"><option value="">Todos</option><option value="ICMS">EFD ICMS/IPI</option><option value="CONTRIBUICOES">EFD Contribuições</option></select>
+      </label>
+      <label class="campo campo-busca"><span>Buscar</span><input type="search" id="sp-busca" placeholder="código ou empresa"></label>
+    </div>
+    <div class="tabela-wrap">
+      <table class="tabela tabela-sped">
+        <thead>
+          <tr>
+            <th scope="col" class="sp-sel"><input type="checkbox" id="sp-todos" aria-label="Marcar todos os validados" hidden></th>
+            <th scope="col">Empresa</th>
+            <th scope="col">Tipo</th>
+            <th scope="col">Competência</th>
+            <th scope="col">Situação</th>
+            <th scope="col">Valores</th>
+            <th scope="col">Enviado por</th>
+            <th scope="col">Atualizado</th>
+          </tr>
+        </thead>
+        <tbody id="sp-linhas"></tbody>
+      </table>
+    </div>
+    <p class="mini" id="sp-vazio" hidden>Nenhum arquivo por aqui.</p>
+  </section>
+</div>
 
 <div id="aba-equipe" role="tabpanel" aria-labelledby="tab-equipe" hidden>
   <p class="equipe-intro">Quem está nesta lista pode entrar na área da equipe. Para liberar alguém: coloque o e-mail aqui e peça para a pessoa abrir esta página e clicar em <strong>Primeiro acesso</strong>. Inativar tira o acesso na hora.</p>
@@ -598,7 +655,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-<script src="online.js?v=c5072d3d90"></script>
-<script src="painel.js?v=c5072d3d90"></script>
+<script src="online.js?v=df941bebf9"></script>
+<script src="painel.js?v=df941bebf9"></script>
 </body>
 </html>

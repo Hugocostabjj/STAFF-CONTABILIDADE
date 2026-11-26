@@ -419,3 +419,19 @@ dialog::backdrop { background: rgba(8, 25, 42, .55); }
   .ind::before { left: 0; }
   .ct-filtros .campo-busca { min-width: 0; width: 100%; }
 }
+
+/* ------------------------------------------------------------ aba SPED */
+.sped-topo { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1rem; margin: .5rem 0 1.25rem; }
+.sped-topo > div:first-child { max-width: 760px; }
+.sped-acoes { display: flex; gap: .5rem; flex-wrap: wrap; }
+.sped-ind .ind:nth-child(1) { --cor-ind: var(--vencido); }
+.sped-ind .ind:nth-child(2) { --cor-ind: var(--atencao); }
+.sped-ind .ind:nth-child(3) { --cor-ind: var(--neutro); }
+.sped-ind .ind:nth-child(4) { --cor-ind: var(--ok); }
+.tabela-sped td { vertical-align: top; }
+.tabela-sped .sp-sel { width: 2.2rem; text-align: center; }
+.sp-sit { display: inline-block; padding: .15rem .55rem; border-radius: 999px; font-size: .82rem; font-weight: 600; white-space: nowrap; }
+.sp-atencao { color: var(--vencido); background: var(--vencido-bg); }
+.sp-pronto { color: var(--atencao); background: var(--atencao-bg); }
+.sp-andamento, .sp-outro { color: var(--neutro); background: var(--neutro-bg); }
+.sp-transmitido { color: var(--ok); background: var(--ok-bg); }

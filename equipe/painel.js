@@ -1165,7 +1165,141 @@
       .then(function () { $("btn-salvar-empresa").removeAttribute("aria-disabled"); });
   });
 
-  window.PAINEL = { carregar: carregar, carregarRobo: carregarRobo, toast: toast, erroGeral: erroGeral };
+  // ------------------------------------------------------------ aba SPED (Robô do SPED)
+  var SPED = { itens: [], admin: false, pedidos: [] }, spTimer = null, SP_PESSOA_INICIAL = false;
+  var SP_ROTULO = {
+    recebido: "Recebido", erro_arquivo: "Erro no arquivo", validando: "Validando no programa da Receita",
+    erro_validacao: "Erro na validação", pronto: "Validado – aguardando autorização",
+    autorizado: "Autorizado – na fila para assinar", assinando: "Aguardando assinatura do certificado",
+    transmitindo: "Transmitindo", transmitido: "Transmitido", recusado: "Recusado pela Receita", ignorado: "Ignorado"
+  };
+  var SP_GRUPO = {
+    erro_arquivo: "atencao", erro_validacao: "atencao", recusado: "atencao", pronto: "pronto",
+    recebido: "andamento", validando: "andamento", autorizado: "andamento", assinando: "andamento",
+    transmitindo: "andamento", transmitido: "transmitido", ignorado: ""
+  };
+  var SP_TIPO = { ICMS: "EFD ICMS/IPI", CONTRIBUICOES: "EFD Contribuições" };
+  function spComp(c) { return /^\d{4}-\d{2}$/.test(c || "") ? c.slice(5) + "/" + c.slice(0, 4) : (c || "–"); }
+
+  function carregarSped() {
+    clearTimeout(spTimer);
+    return api("/api/sped").then(function (j) {
+      SPED = { itens: j.itens || [], admin: !!j.admin, pedidos: j.pedidos || [] };
+      preencherFiltrosSped();
+      renderSped();
+      if (ABA === "sped") spTimer = setTimeout(carregarSped, 30000);
+    }).catch(function (e) { $("sp-frase").textContent = "Não consegui carregar: " + e.message; });
+  }
+
+  function preencherFiltrosSped() {
+    var pessoas = {}, comps = {};
+    SPED.itens.forEach(function (i) { if (i.enviado_por) pessoas[i.enviado_por] = 1; if (i.competencia) comps[i.competencia] = 1; });
+    [["sp-pessoa", Object.keys(pessoas).sort(), function (x) { return x; }],
+     ["sp-comp", Object.keys(comps).sort().reverse(), spComp]].forEach(function (cfg) {
+      var sel = $(cfg[0]), atual = sel.value;
+      while (sel.options.length > 1) sel.remove(1);
+      cfg[1].forEach(function (v) { sel.appendChild(el("option", { value: v, texto: cfg[2](v) })); });
+      sel.value = atual;
+    });
+    if (!SP_PESSOA_INICIAL && window.PAINEL_USUARIO) {   // abre nos arquivos de quem entrou
+      SP_PESSOA_INICIAL = true;
+      var eu = semAcento(primeiroNome(window.PAINEL_USUARIO));
+      Array.prototype.forEach.call($("sp-pessoa").options, function (o) { if (o.value && semAcento(o.value) === eu) $("sp-pessoa").value = o.value; });
+    }
+  }
+
+  function spFiltrados() {
+    var sit = $("sp-situacao").value, pes = $("sp-pessoa").value, comp = $("sp-comp").value, tipo = $("sp-tipo").value;
+    var busca = semAcento($("sp-busca").value.trim());
+    return SPED.itens.filter(function (i) {
+      if (i.situacao === "ignorado" && sit !== "") return false;
+      if (sit && SP_GRUPO[i.situacao] !== sit) return false;
+      if (pes && i.enviado_por !== pes) return false;
+      if (comp && i.competencia !== comp) return false;
+      if (tipo && i.tipo !== tipo) return false;
+      if (busca && semAcento(i.codigo + " " + i.empresa).indexOf(busca) < 0) return false;
+      return true;
+    });
+  }
+
+  function renderSped() {
+    var cont = { atencao: 0, pronto: 0, andamento: 0, transmitido: 0 };
+    SPED.itens.forEach(function (i) { var g = SP_GRUPO[i.situacao]; if (g) cont[g]++; });
+    Object.keys(cont).forEach(function (k) { $("sp-n-" + k).textContent = cont[k]; });
+    var ult = SPED.pedidos[0];
+    $("sp-frase").textContent = SPED.itens.length
+      ? SPED.itens.length + " arquivo(s) no robô." + (ult ? " Último pedido: " + (ult.resposta || ult.status) + "." : "")
+      : "Nenhum arquivo recebido ainda.";
+    $("sp-autorizar").hidden = !SPED.admin;
+    $("sp-todos").hidden = !SPED.admin;
+    var lista = spFiltrados(), tb = $("sp-linhas");
+    tb.textContent = "";
+    lista.forEach(function (i) {
+      var marca = el("td", { classe: "sp-sel" });
+      if (SPED.admin && i.situacao === "pronto") {
+        marca.appendChild(el("input", { type: "checkbox", "data-sp-id": i.id, "aria-label": "Autorizar " + i.codigo + " " + i.empresa }));
+      }
+      var sit = el("td", {}, [
+        el("span", { classe: "sp-sit sp-" + (SP_GRUPO[i.situacao] || "outro"), texto: SP_ROTULO[i.situacao] || i.situacao })
+      ]);
+      if (i.motivo) sit.appendChild(el("div", { classe: "mini", texto: i.motivo }));
+      if (i.recibo) sit.appendChild(el("div", { classe: "mini", texto: "Recibo: " + i.recibo }));
+      tb.appendChild(el("tr", {}, [
+        marca,
+        el("td", {}, [el("strong", { texto: (i.codigo || "?") + " " }), document.createTextNode(i.empresa || i.arquivo || ""),
+                      i.retificadora ? el("span", { classe: "mini", texto: " (retificadora)" }) : null]),
+        el("td", { texto: SP_TIPO[i.tipo] || "–" }),
+        el("td", { texto: spComp(i.competencia) }),
+        sit,
+        el("td", { texto: i.a_recolher || "" }),
+        el("td", { texto: i.enviado_por || "" }),
+        el("td", { texto: i.atualizado_em ? dataHoraBr(i.atualizado_em) : "" })
+      ]));
+    });
+    $("sp-vazio").hidden = lista.length > 0;
+    atualizarBotaoAutorizar();
+  }
+
+  function spMarcados() {
+    return Array.prototype.map.call(document.querySelectorAll("#sp-linhas input[data-sp-id]:checked"), function (c) { return c.getAttribute("data-sp-id"); });
+  }
+  function atualizarBotaoAutorizar() {
+    var n = spMarcados().length;
+    $("sp-autorizar").disabled = n === 0;
+    $("sp-autorizar").textContent = n ? "Autorizar transmissão (" + n + ")" : "Autorizar transmissão";
+  }
+
+  ["sp-situacao", "sp-pessoa", "sp-comp", "sp-tipo"].forEach(function (id) { $(id).addEventListener("change", renderSped); });
+  $("sp-busca").addEventListener("input", renderSped);
+  $("sp-linhas").addEventListener("change", atualizarBotaoAutorizar);
+  $("sp-todos").addEventListener("change", function () {
+    var v = this.checked;
+    Array.prototype.forEach.call(document.querySelectorAll("#sp-linhas input[data-sp-id]"), function (c) { c.checked = v; });
+    atualizarBotaoAutorizar();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-sp-filtro]"), function (b) {
+    b.addEventListener("click", function () { $("sp-situacao").value = b.getAttribute("data-sp-filtro"); renderSped(); });
+  });
+  $("sp-autorizar").addEventListener("click", function () {
+    var ids = spMarcados();
+    if (!ids.length) return;
+    var nomes = SPED.itens.filter(function (i) { return ids.indexOf(i.id) >= 0; })
+      .map(function (i) { return i.codigo + " " + (SP_TIPO[i.tipo] || "") + " " + spComp(i.competencia); });
+    if (!confirm("Autorizar a transmissão à Receita de " + ids.length + " arquivo(s)?\n\n" + nomes.join("\n") +
+                 "\n\nO robô vai abrir a assinatura no computador do escritório: escolha o certificado lá.")) return;
+    api("/api/sped/autorizar", { ids: ids }).then(function (r) {
+      toast(r.pendente ? "Autorização enviada. O computador do escritório recebe em até 5 minutos." : r.autorizados + " arquivo(s) autorizados.");
+      return carregarSped();
+    }).catch(function (e) { erroGeral(e.message); });
+  });
+  $("sp-processar").addEventListener("click", function () {
+    api("/api/sped/processar", {}).then(function (r) {
+      toast(r.pendente ? "Pedido enviado. O robô olha a pasta em até 5 minutos." : "O robô vai olhar a pasta agora.");
+    }).catch(function (e) { erroGeral(e.message); });
+  });
+  document.addEventListener("painel:aba", function (ev) { if (ev.detail === "sped") carregarSped(); });
+
+  window.PAINEL = { carregar: carregar, carregarRobo: carregarRobo, carregarSped: carregarSped, toast: toast, erroGeral: erroGeral };
   $("btn-novo").hidden = true;   // abre no Painel; o botão de cadastro aparece na aba Certificados
   carregar().then(function () { return carregarRobo(); });
 })();

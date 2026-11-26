@@ -446,6 +446,25 @@
     },
     "/api/robo/rodar": function () {
       return pedir("rodar", {}).then(function () { return { ok: true }; });
+    },
+    "/api/sped": function () {
+      return Promise.all([
+        rest("GET", "sped_arquivos?select=*&order=recebido_em.desc&limit=1000"),
+        rest("GET", "robo_pedidos?select=tipo,status,resposta,pedido_em&tipo=in.(sped_transmitir,sped_processar)&order=id.desc&limit=5")
+      ]).then(function (r) {
+        return { itens: r[0] || [], pedidos: r[1] || [], admin: PAPEL === "admin" };
+      });
+    },
+    "/api/sped/autorizar": function (b) {
+      if (PAPEL !== "admin") return Promise.reject(new Error("só o administrador autoriza a transmissão"));
+      var ids = ((b && b.ids) || []).map(String).filter(function (x) { return /^[0-9a-f]{20}$/.test(x); }).slice(0, 200);
+      if (!ids.length) return Promise.reject(new Error("nenhum arquivo escolhido"));
+      var lotes = [];   // o banco aceita pedidos de até 2000 bytes: 60 arquivos por pedido
+      for (var i = 0; i < ids.length; i += 60) lotes.push(pedir("sped_transmitir", { ids: ids.slice(i, i + 60) }));
+      return Promise.all(lotes).then(function () { return { ok: true, pendente: true }; });
+    },
+    "/api/sped/processar": function () {
+      return pedir("sped_processar", {}).then(function () { return { ok: true, pendente: true }; });
     }
   };
 
