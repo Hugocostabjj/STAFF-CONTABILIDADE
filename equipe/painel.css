@@ -528,3 +528,14 @@ dialog.dlg-largo { width: min(1100px, calc(100vw - 2rem)); }
   .sped-acoes { width: 100%; }
   .sped-acoes .btn, .sped-acoes .campo { flex: 1 1 100%; }
 }
+
+.rb-acao { display: flex; align-items: flex-end; gap: .6rem; flex-wrap: wrap; }
+.rb-acao .campo { min-width: 120px; }
+.rb-mei { margin-top: .5rem; }
+.rb-mei h3 { margin: 0 0 .6rem; }
+.tabela-mei .rb-ruim { color: var(--vencido); font-weight: 600; }
+.tabela-mei .rb-ok { color: var(--ok); font-weight: 600; }
+
+/* situação da empresa (escritório / Receita) na lista "Notas por empresa" */
+.selos-emp { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .3rem; }
+.selos-emp .chip { font-size: .78rem; }

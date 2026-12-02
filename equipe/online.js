@@ -369,7 +369,10 @@
         rest("GET", "certificados?excluido=eq.false&select=*&order=cliente"),
         geral(),
         rest("GET", "certificados_envio?select=rotulo,status,resposta,enviado_em,enviado_por&order=id.desc&limit=20").catch(function () { return []; }),
-        rest("GET", "empresas?select=codigo,cnpj,nome,fiscal,contabil,pessoal,legal,ativo&order=codigo").catch(function () { return []; })
+        rest("GET", "empresas?select=codigo,cnpj,nome,fiscal,contabil,pessoal,legal,ativo,situacao,situacao_rf,situacao_rf_data&order=codigo")
+          .catch(function () {   // antes do SQL 10 não existem as colunas de situação
+            return rest("GET", "empresas?select=codigo,cnpj,nome,fiscal,contabil,pessoal,legal,ativo&order=codigo");
+          }).catch(function () { return []; })
       ]).then(function (r) {
         return { certificados: (r[0] || []).map(paraPainel), clientes: r[1].dados.clientes || [], hoje: hoje(), envios: r[2] || [],
           empresas: r[3] || [] };
@@ -408,11 +411,17 @@
       var e = (b && b.empresa) || {};
       var item = {
         codigo: digitos(e.codigo).slice(0, 10), cnpj: digitos(e.cnpj).slice(0, 14), nome: texto(e.nome, 150),
-        fiscal: texto(e.fiscal, 60), contabil: texto(e.contabil, 60), pessoal: texto(e.pessoal, 60), legal: texto(e.legal, 60), ativo: true
+        fiscal: texto(e.fiscal, 60), contabil: texto(e.contabil, 60), pessoal: texto(e.pessoal, 60), legal: texto(e.legal, 60)
       };
       if (!item.codigo || !item.nome) return Promise.reject(new Error("informe o código e o nome"));
       if (item.cnpj && item.cnpj.length !== 11 && item.cnpj.length !== 14) return Promise.reject(new Error("CNPJ deve ter 14 números (ou CPF, 11)"));
-      return rest("POST", "empresas?on_conflict=codigo", item, "resolution=merge-duplicates,return=minimal").then(function () { return { ok: true }; });
+      var sit = ["ativa", "suspensa", "saiu"].indexOf(e.situacao) >= 0 ? e.situacao : "";
+      var gravar = function (x) { return rest("POST", "empresas?on_conflict=codigo", x, "resolution=merge-duplicates,return=minimal"); };
+      var comSit = sit ? Object.assign({ situacao: sit }, item) : item;
+      return gravar(comSit).catch(function (err) {   // antes do SQL 10 não existe a coluna "situacao"
+        if (sit && /situacao/.test(String(err && err.message))) return gravar(item);
+        throw err;
+      }).then(function () { return { ok: true }; });
     },
     "/api/ler-pfx": soComputador,
     "/api/importar-windows": soComputador,
@@ -448,7 +457,13 @@
       return pedir("rodar", {}).then(function () { return { ok: true }; });
     },
     "/api/robos": function () {
-      return geral().then(function (g) { return { robos: g.dados.robos || {}, atualizado_em: g.em }; });
+      return geral().then(function (g) { return { robos: g.dados.robos || {}, atualizado_em: g.em, admin: PAPEL === "admin" }; });
+    },
+    "/api/robos/das-mei": function (b) {
+      if (PAPEL !== "admin") return Promise.reject(new Error("só o administrador pede a emissão do DAS-MEI"));
+      var comp = String((b && b.competencia) || "");
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(comp)) return Promise.reject(new Error("competência inválida"));
+      return pedir("das_mei_gerar", { competencia: comp }).then(function () { return { ok: true, pendente: true }; });
     },
     "/api/sped": function () {
       return Promise.all([

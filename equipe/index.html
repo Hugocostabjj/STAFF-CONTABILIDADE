@@ -10,8 +10,8 @@
 <meta name="supabase-key" content="sb_publishable_sQOzzt2lNsfQQA7LEy87hA_OQkEqpOj">
 <meta name="color-scheme" content="light dark">
 <title>Área da equipe · Staff</title>
-<link rel="stylesheet" href="painel.css?v=32b310fe27">
-<link rel="stylesheet" href="online.css?v=32b310fe27">
+<link rel="stylesheet" href="painel.css?v=79a0176152">
+<link rel="stylesheet" href="online.css?v=79a0176152">
 <link rel="icon" href="../assets/img/favicon_staff-2-58x58.png">
 </head>
 <body class="sem-login">
@@ -162,6 +162,21 @@
     <button type="button" class="btn btn-sec" id="rb-atualizar">Atualizar</button>
   </section>
   <section class="rb-cartoes" id="rb-cartoes" aria-label="Situação de cada robô"></section>
+  <section class="painel-lista rb-mei" aria-labelledby="rb-mei-tit">
+    <h3 id="rb-mei-tit">Relação das empresas MEI</h3>
+    <div class="tabela-wrap">
+      <table class="tabela tabela-mei">
+        <thead><tr>
+          <th scope="col">Código</th><th scope="col">Empresa</th><th scope="col" id="rb-mei-th-sit">Situação</th>
+          <th scope="col" id="rb-mei-th-guia">Guia</th><th scope="col" class="num">Meses em atraso</th>
+          <th scope="col">Competências em aberto</th><th scope="col" class="num">Em atraso</th>
+        </tr></thead>
+        <tbody id="rb-mei-linhas"></tbody>
+      </table>
+    </div>
+    <p class="mini" id="rb-mei-vazio" hidden>Nenhuma empresa MEI na lista do robô.</p>
+    <p class="mini" id="rb-mei-obs"></p>
+  </section>
   <p class="mini">Só leitura: o computador do escritório manda o resumo a cada 5 minutos. "Ligado" do SPED e do
     Arquivista vale para o computador do escritório; nos outros computadores aparece o último uso.</p>
 </div>
@@ -318,6 +333,8 @@
             <option value="nfse">NFS-e pendente</option>
             <option value="certificado">Certificado a resolver</option>
             <option value="semcert">Sem certificado cadastrado</option>
+            <option value="suspensas">Suspensas ou com aviso da Receita</option>
+            <option value="fora">Fora da carteira (baixadas ou que saíram)</option>
           </select>
         </label>
         <label class="campo-busca">
@@ -736,7 +753,15 @@
       <label class="campo"><span>Pessoal</span><input type="text" id="em-pessoal" maxlength="60" list="lista-equipe"></label>
       <label class="campo"><span>Legalização</span><input type="text" id="em-legal" maxlength="60" list="lista-equipe"></label>
       <datalist id="lista-equipe"></datalist>
+      <label class="campo col-2" id="em-situacao-campo" hidden><span>Situação no escritório</span>
+        <select id="em-situacao">
+          <option value="ativa">Ativa</option>
+          <option value="suspensa">Suspensa (continua na lista, com aviso)</option>
+          <option value="saiu">Saiu do escritório (sai da lista)</option>
+        </select>
+      </label>
     </div>
+    <p class="dica" id="em-receita" hidden></p>
     <p class="dica">Use os mesmos nomes do Onvio Processos. Mudanças aqui não alteram o Onvio.</p>
     <p class="aviso-erro" id="erro-empresa" role="alert" hidden></p>
     <div class="dlg-botoes">
@@ -772,7 +797,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-<script src="online.js?v=32b310fe27"></script>
-<script src="painel.js?v=32b310fe27"></script>
+<script src="online.js?v=79a0176152"></script>
+<script src="painel.js?v=79a0176152"></script>
 </body>
 </html>

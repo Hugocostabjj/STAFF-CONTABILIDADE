@@ -949,8 +949,27 @@
   function digitos(s) { return String(s || "").replace(/\D/g, ""); }
   function primeiroNome(s) { return semAcento(String(s || "").trim().split(/\s+/)[0]); }
 
+  // situação da empresa: o que o escritório marcou (ativa/suspensa/saiu) + a da Receita (preenchida pelo robô)
+  var RF_SAI = ["BAIXADA", "NULA"];
+  function rfTexto(rf) {
+    if (rf === "CNPJ INVÁLIDO") return "CNPJ inválido";
+    return rf ? rf.charAt(0) + rf.slice(1).toLowerCase() : "";
+  }
+  function dataBr(d) { return /^\d{4}-\d{2}-\d{2}/.test(d || "") ? d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4) : ""; }
+  function situacaoEmpresa(e) {
+    var rf = String(e.situacao_rf || "").toUpperCase(), sit = e.situacao || "ativa";
+    var desde = dataBr(e.situacao_rf_data);
+    var fora = sit === "saiu" || RF_SAI.indexOf(rf) >= 0 || e.ativo === false;
+    var selos = [];
+    if (sit === "suspensa") selos.push(["atencao", "Suspensa no escritório", "O escritório suspendeu o atendimento desta empresa."]);
+    if (sit === "saiu") selos.push(["neutro", "Saiu do escritório", "Marcada como fora da carteira."]);
+    if (rf && rf !== "ATIVA") selos.push([RF_SAI.indexOf(rf) >= 0 ? "neutro" : "erro", "Receita: " + rfTexto(rf),
+      "Situação na Receita Federal" + (desde ? " desde " + desde : "") + "."]);
+    return { fora: fora, suspensa: sit === "suspensa" || rf === "SUSPENSA", selos: selos };
+  }
+
   // junta empresa + situação da NFS-e (robô) + certificado (lista de certificados)
-  function linhasCarteira() {
+  function linhasCarteira(incluirFora) {
     var porDoc = {}, porCod = {};
     DADOS.certificados.forEach(function (c) {
       var d = digitos(c.documento), atual;
@@ -958,15 +977,16 @@
       if (c.codigo) { atual = porCod[c.codigo]; if (!atual || (c.vence_em || "") > (atual.vence_em || "")) porCod[c.codigo] = c; }
     });
     var st = ROBO.nfse_status || {};
-    return (DADOS.empresas || []).filter(function (e) { return e.ativo !== false; }).map(function (e) {
-      var doc = digitos(e.cnpj), pj = doc.length === 14;
+    return (DADOS.empresas || []).map(function (e) { return { e: e, s: situacaoEmpresa(e) }; })
+      .filter(function (x) { return incluirFora ? x.s.fora : !x.s.fora; }).map(function (x) {
+      var e = x.e, doc = digitos(e.cnpj), pj = doc.length === 14;
       var cert = porDoc[doc] || porCod[e.codigo] || null;
       var sit = cert ? situacao(cert) : "nao_cad";
       var n = pj ? st[doc] || null : null;
       var proc = !pj ? "nao_aplica" : n ? n.procuracao : "nao_testado";
       var nf = !pj ? "nao_aplica" : n ? n.nfse : "pendente";
       return {
-        e: e, doc: doc, cert: cert, certSit: sit, nfse: n, proc: proc, nf: nf,
+        e: e, sitEmp: x.s, doc: doc, cert: cert, certSit: sit, nfse: n, proc: proc, nf: nf,
         pProc: proc === "pendente",
         pNfse: nf === "pendente" && proc !== "pendente",
         pCert: ["vencido", "urgente", "atencao"].indexOf(sit) >= 0,
@@ -998,7 +1018,9 @@
     $("pn-n-semcert").textContent = nS;
     $("pn-t-nfse").textContent = "com NFS-e de " + mesCompetencia() + " pendente";
     $("pn-th-nfse").textContent = "NFS-e " + mesCompetencia() + " pendente";
-    $("pn-frase").textContent = L.length + " empresas no escritório. Clique num número ou num responsável para ver a lista.";
+    var nSusp = L.filter(function (l) { return l.sitEmp.suspensa; }).length;
+    $("pn-frase").textContent = L.length + " empresas no escritório" + (nSusp ? " (" + nSusp + " suspensa" + (nSusp > 1 ? "s" : "") + ")" : "") +
+      ". Clique num número ou num responsável para ver a lista.";
     var tb = $("pn-pessoas");
     tb.textContent = "";
     Object.keys(pessoas).sort(function (a, b) { return pessoas[b].n - pessoas[a].n; }).forEach(function (k) {
@@ -1072,9 +1094,10 @@
     var setor = $("ct-setor").value || "fiscal", resp = $("ct-resp").value, f = $("ct-filtro").value;
     var busca = semAcento($("ct-busca").value).trim(), dig = busca.replace(/\D/g, "");
     $("ct-th-nfse").textContent = "NFS-e " + mesCompetencia();
-    var L = linhasCarteira(), total = L.length;
+    var total = linhasCarteira().length, L = linhasCarteira(f === "fora");
     L = L.filter(function (l) {
       if (resp && respDe(l, setor) !== resp) return false;
+      if (f === "suspensas" && !l.sitEmp.selos.length) return false;
       if (f === "pendencias" && !(l.pProc || l.pNfse || l.pCert)) return false;
       if (f === "procuracao" && !l.pProc) return false;
       if (f === "nfse" && !l.pNfse) return false;
@@ -1114,12 +1137,16 @@
       var acoes = [];
       if (online) {
         var b = el("button", { type: "button", classe: "btn btn-acao", "data-empresa": e.codigo, texto: "Editar" });
-        b.setAttribute("aria-label", "Editar responsáveis de " + e.nome);
+        b.setAttribute("aria-label", "Editar responsáveis e situação de " + e.nome);
         acoes.push(b);
       }
+      var empCel = [el("span", { classe: "cli-nome", texto: e.nome }),
+        el("span", { classe: "mini", texto: "Código " + e.codigo + (l.doc ? " · " + (l.doc.length === 14 ? cnpjFmt(l.doc) : "CPF ***." + l.doc.slice(3, 6) + "." + l.doc.slice(6, 9) + "-**") : "") })];
+      if (l.sitEmp.selos.length) {
+        empCel.push(el("span", { classe: "selos-emp" }, l.sitEmp.selos.map(function (x) { return chip([x[0], x[1]], x[2]); })));
+      }
       tb.appendChild(el("tr", { classe: (l.pProc || l.pNfse || l.pCert) ? "com-pendencia" : "" }, [
-        el("td", { "data-rotulo": "Empresa" }, [el("span", { classe: "cli-nome", texto: e.nome }),
-          el("span", { classe: "mini", texto: "Código " + e.codigo + (l.doc ? " · " + (l.doc.length === 14 ? cnpjFmt(l.doc) : "CPF ***." + l.doc.slice(3, 6) + "." + l.doc.slice(6, 9) + "-**") : "") })]),
+        el("td", { "data-rotulo": "Empresa" }, empCel),
         el("td", { "data-rotulo": "Responsável" }, [resps]),
         el("td", { "data-rotulo": "Procuração" }, procCel),
         el("td", { "data-rotulo": "NFS-e " + mesCompetencia() }, nfCel),
@@ -1128,7 +1155,8 @@
       ]));
     });
     $("ct-tabela").hidden = !L.length;
-    $("ct-contagem").textContent = L.length === total ? total + " empresas" : "Mostrando " + L.length + " de " + total + " empresas";
+    $("ct-contagem").textContent = f === "fora" ? L.length + " empresa(s) fora da carteira (não entram nas " + total + " do escritório)"
+      : L.length === total ? total + " empresas" : "Mostrando " + L.length + " de " + total + " empresas";
   }
   ["ct-resp", "ct-filtro"].forEach(function (id) { $(id).addEventListener("change", renderCarteira); });
   $("ct-setor").addEventListener("change", function () { $("ct-resp").value = ""; renderCarteira(); });
@@ -1143,7 +1171,15 @@
     if (!EMP_EDIT) return;
     ["codigo", "nome", "cnpj", "fiscal", "contabil", "pessoal", "legal"].forEach(function (k) { $("em-" + k).value = EMP_EDIT[k] || ""; });
     $("em-codigo").readOnly = true;
-    $("dlg-empresa-tit").textContent = "Responsáveis da empresa";
+    var temSit = "situacao" in EMP_EDIT;   // só existe depois do SQL 10
+    $("em-situacao-campo").hidden = !temSit;
+    $("em-situacao").value = EMP_EDIT.situacao || "ativa";
+    var rf = String(EMP_EDIT.situacao_rf || "").toUpperCase(), desde = dataBr(EMP_EDIT.situacao_rf_data);
+    $("em-receita").textContent = !temSit ? "" : rf
+      ? "Na Receita Federal: " + rfTexto(rf) + (desde ? " desde " + desde : "") + "." + (RF_SAI.indexOf(rf) >= 0 ? " Por isso ela não aparece na lista do escritório." : "")
+      : "Situação na Receita: ainda não consultada (o computador do escritório consulta sozinho, uma vez por semana).";
+    $("em-receita").hidden = !temSit;
+    $("dlg-empresa-tit").textContent = "Empresa " + EMP_EDIT.codigo;
     $("erro-empresa").hidden = true;
     $("dlg-empresa").showModal();
     $("em-fiscal").focus();
@@ -1153,6 +1189,7 @@
     var item = {};
     ["codigo", "nome", "cnpj", "fiscal", "contabil", "pessoal", "legal"].forEach(function (k) { item[k] = $("em-" + k).value.trim(); });
     item.cnpj = digitos(item.cnpj);
+    if (!$("em-situacao-campo").hidden) item.situacao = $("em-situacao").value;
     var erro = !/^\d{1,10}$/.test(item.codigo) ? "Informe o código Domínio (só números)." : !item.nome ? "Informe o nome da empresa." :
       (item.cnpj && item.cnpj.length !== 11 && item.cnpj.length !== 14) ? "CNPJ deve ter 14 números (ou CPF, 11)." : "";
     if (erro) { $("erro-empresa").textContent = erro; $("erro-empresa").hidden = false; return; }
@@ -1594,7 +1631,7 @@
   function rbNum(v) { return v === undefined || v === null ? "—" : v; }
   var RB_SIT = {
     ligado: ["● Ligado", "rb-verde"], rodando: ["● Rodando agora", "rb-verde"], pausado: ["⏸ Pausado", "rb-amarelo"],
-    desligado: ["○ Desligado", "rb-vermelho"], sob_pedido: ["Roda quando o Hugo pede", "rb-azul"],
+    desligado: ["○ Desligado", "rb-vermelho"], sob_pedido: ["Aguardando pedido", "rb-azul"],
     sem_acesso: ["Sem acesso ao Drive", "rb-vermelho"], erro: ["Erro ao ler", "rb-vermelho"], desconhecido: ["Situação desconhecida", ""]
   };
   function rbCartao(titulo, r, numeros, extra, aba, nomeAba) {
@@ -1670,21 +1707,72 @@
       ["perguntados (7 dias)", rbNum(t.perguntados)]
     ], [rbDetalhes("Computadores da equipe (" + pcs.length + ")", pcs), rbDetalhes("Últimos guardados", ult)]));
 
-    var m = R.das_mei || {}, ue = m.ultima_emissao || {};
-    var atr = (m.atrasados || []).map(function (x) {
-      return [x.codigo + " – " + x.nome, el("span", { texto: " · " + x.meses + " mês(es): " + (x.competencias || []).join(", ") + (x.total ? " · " + rbReais(x.total) : "") })];
-    });
+    var m = R.das_mei || {}, ue = m.ultima_emissao || {}, ped = m.pedido || {};
     var md = { ultima: ue.em };
     Object.keys(m).forEach(function (k) { if (!(k in md)) md[k] = m[k]; });
+    var extra = [
+      el("p", { classe: "rb-ultima", texto: "Pagamentos conferidos no PGMEI em: " + (m.verificado_em ? m.verificado_em.split("-").reverse().join("/") : "—") })
+    ];
+    if (ped.status) {
+      var PED_TXT = { pendente: "aguardando (o Claude emite do dia 1 ao 7, às 9h)", rodando: "emitindo agora", feito: "terminado", erro: "parou com erro" };
+      extra.push(el("p", { classe: "rb-ultima", texto: "Último pedido: " + rbComp(ped.competencia) + " · " + (PED_TXT[ped.status] || ped.status) +
+        (ped.resposta ? " · " + ped.resposta : "") }));
+    }
+    if (RB && RB.admin) {
+      var sel = el("select", { id: "rb-das-comp", "aria-label": "Competência do DAS-MEI" });
+      var d0 = new Date(); d0.setDate(1);
+      for (var i = 1; i <= 3; i++) {
+        var d = new Date(d0.getFullYear(), d0.getMonth() - i, 1);
+        var v = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2);
+        sel.appendChild(el("option", { value: v, texto: rbComp(v) }));
+      }
+      var bt = el("button", { type: "button", classe: "btn btn-laranja", texto: "Gerar DAS-MEI" });
+      if (ped.status === "pendente" || ped.status === "rodando") bt.disabled = true;
+      bt.addEventListener("click", function () {
+        var comp = sel.value;
+        if (!confirm("Gerar os DAS-MEI de " + rbComp(comp) + "?\n\nCada guia gerada no PGMEI é NOVA e não se desfaz. " +
+                     "O robô pula quem já pagou ou já tem a guia do mês e só emite a competência escolhida (atrasados não).\n\n" +
+                     "A emissão é feita pelo Claude no computador do escritório, do dia 1 ao dia 7 de cada mês, às 9h (o computador precisa estar ligado e com o app aberto). Pedido feito depois do dia 7 fica para o mês seguinte; para emitir antes, peça na conversa do Robô do DAS-MEI. " +
+                     "Se aparecer CAPTCHA, ele para e avisa.")) return;
+        bt.disabled = true;
+        api("/api/robos/das-mei", { competencia: comp }).then(function (r) {
+          toast(r.pendente ? "Pedido enviado. O computador do escritório recebe em até 5 minutos." : (r.resposta || "Pedido anotado."));
+          return carregarRobos();
+        }).catch(function (e) { bt.disabled = false; erroGeral(e.message); });
+      });
+      extra.push(el("div", { classe: "rb-acao" }, [el("label", { classe: "campo" }, [el("span", { texto: "Competência" }), sel]), bt]));
+    }
     box.appendChild(rbCartao("Robô do DAS-MEI", md, [
       ["guias de " + rbComp(ue.competencia), rbNum(ue.guias)],
       ["MEIs com DAS atrasado", (m.atrasados || []).length],
       ["MEIs em dia", rbNum(m.em_dia)]
-    ], [
-      el("p", { classe: "rb-ultima", texto: "Pagamentos conferidos no PGMEI em: " + (m.verificado_em ? m.verificado_em.split("-").reverse().join("/") : "—") }),
-      rbDetalhes("MEIs com DAS atrasado (" + atr.length + ")", atr),
-      el("p", { classe: "rb-aviso", texto: "Este robô só roda quando o Hugo pede (cada guia gerada no PGMEI não se desfaz). Valores: os do último relatório de débitos." })
-    ]));
+    ], extra));
+    renderRelacaoMei(m);
+  }
+  function renderRelacaoMei(m) {
+    var tb = $("rb-mei-linhas"), comp = rbComp(m.proxima_competencia);
+    $("rb-mei-th-sit").textContent = "Situação " + comp;
+    $("rb-mei-th-guia").textContent = "Guia de " + comp;
+    tb.textContent = "";
+    var lista = m.relacao || [];
+    lista.forEach(function (r) {
+      var sit = r.situacao_atual || "—", cls = /liquid/i.test(sit) ? "rb-ok" : (/devedor/i.test(sit) ? "rb-ruim" : "");
+      tb.appendChild(el("tr", null, [
+        el("td", { texto: r.codigo }),
+        el("td", { texto: r.nome }),
+        el("td", { classe: cls, texto: sit }),
+        el("td", { texto: r.guia_atual ? "✔ emitida" : "—" }),
+        el("td", { classe: "num" + (r.meses ? " rb-ruim" : ""), texto: String(r.meses || 0) }),
+        el("td", { texto: r.meses ? (r.competencias || []).join(", ") : "em dia" }),
+        el("td", { classe: "num", texto: r.total ? rbReais(r.total) : (r.meses ? "não lido" : "—") })
+      ]));
+    });
+    $("rb-mei-vazio").hidden = lista.length > 0;
+    var obs = [];
+    if (m.fora_lista) obs.push(m.fora_lista + " MEI(s) tiveram guia mas não têm código Domínio: não estão nesta lista nem na emissão automática.");
+    obs.push("Situação lida no PGMEI em " + (m.verificado_em ? m.verificado_em.split("-").reverse().join("/") : "—") +
+             ". Valores em atraso: os do último relatório de débitos (pagamentos dos últimos dias podem não aparecer).");
+    $("rb-mei-obs").textContent = obs.join(" ");
   }
   $("rb-atualizar").addEventListener("click", carregarRobos);
   document.addEventListener("painel:aba", function (ev) { if (ev.detail === "robos") carregarRobos(); });
