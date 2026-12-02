@@ -447,6 +447,9 @@
     "/api/robo/rodar": function () {
       return pedir("rodar", {}).then(function () { return { ok: true }; });
     },
+    "/api/robos": function () {
+      return geral().then(function (g) { return { robos: g.dados.robos || {}, atualizado_em: g.em }; });
+    },
     "/api/sped": function () {
       return Promise.all([
         rest("GET", "sped_arquivos?select=*&order=recebido_em.desc&limit=1000"),
@@ -465,14 +468,33 @@
     },
     "/api/sped/processar": function () {
       return pedir("sped_processar", {}).then(function () { return { ok: true, pendente: true }; });
+    },
+    "/api/nfse": function () {
+      return Promise.all([
+        geral(),
+        rest("GET", "robo_pedidos?status=eq.pendente&tipo=eq.competencia&select=dados,pedido_em&order=id").catch(function () { return []; })
+      ]).then(function (r) {
+        var n = Object.assign({}, r[0].dados.nfse || {});
+        n.sincronizado_em = r[0].em || "";
+        n.pedidos = (r[1] || []).map(function (p) { return (p.dados && p.dados.competencia) || ""; });
+        return n;
+      });
+    },
+    "/api/nfse/notas": function (_b, q) {
+      var comp = String(q.get("comp") || ""), cnpj = String(q.get("cnpj") || "").replace(/\D/g, "");
+      if (!/^\d{4}-\d{2}$/.test(comp) || cnpj.length !== 14) return Promise.reject(new Error("empresa ou competência inválida"));
+      return rest("GET", "nfse_notas?cnpj=eq." + cnpj + "&competencia=eq." + comp + "&select=notas")
+        .then(function (l) { return { comp: comp, cnpj: cnpj, notas: (l && l[0]) ? l[0].notas : null }; },
+              function () { return { comp: comp, cnpj: cnpj, notas: null, sem_tabela: true }; });
     }
   };
 
   window.PAINEL_API = function (caminho, corpo) {
     return PRONTO.then(function () {
-      var f = ROTAS[caminho];
+      var partes = String(caminho).split("?");
+      var f = ROTAS[partes[0]];
       if (!f) throw new Error("função não disponível na versão online");
-      return f(corpo);
+      return f(corpo, new URLSearchParams(partes[1] || ""));
     });
   };
 

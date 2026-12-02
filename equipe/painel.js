@@ -1165,6 +1165,273 @@
       .then(function () { $("btn-salvar-empresa").removeAttribute("aria-disabled"); });
   });
 
+  // ------------------------------------------------------------ aba NFS-e (por competência)
+  var NF = { empresas: [], competencias: [], rodada: {}, pedidos: [] }, nfTimer = null, NF_RESP_INICIAL = false;
+  var NF_SIT = {
+    baixado: ["ok", "Baixado"], so_local: ["atencao", "Baixado · falta ir ao Drive"], incompleto: ["atencao", "Baixado com aviso"],
+    sem_notas: ["neutro", "Sem notas no mês"], fila: ["azul", "Na fila"], andamento: ["azul chip-andamento", "Buscando agora"],
+    nao_buscado: ["neutro", "Ainda não buscado"], sem_procuracao: ["pendente", "Sem procuração"], erro: ["erro", "Erro na busca"]
+  };
+  var NF_GRUPO = { baixado: "com_notas", so_local: "com_notas", incompleto: "com_notas", sem_notas: "sem_notas",
+    fila: "fila", andamento: "fila", nao_buscado: "fila", sem_procuracao: "atencao", erro: "atencao" };
+  function nfComp(c) { return /^\d{4}-\d{2}$/.test(c || "") ? c.slice(5) + "/" + c.slice(0, 4) : (c || "–"); }
+  function nfRs(v) { return "R$ " + moeda(v); }
+  function nfDadosComp(e) { return (e.comp && e.comp[$("nf-comp").value]) || { situacao: "nao_buscado" }; }
+  function nfGrupo(c) {   // "baixado" com 0 notas = sem notas
+    var g = NF_GRUPO[c.situacao] || "fila";
+    if (g === "com_notas" && !(c.prestadas || c.tomadas)) g = "sem_notas";
+    return g;
+  }
+  function nfIss(c) { return Number(c.iss_a_pagar || 0); }
+  function nfFiscal(e) {   // responsável atualizado na lista de empresas (editável no site); senão o que veio do robô
+    var x = (DADOS.empresas || []).filter(function (d) { return digitos(d.cnpj) === e.cnpj; })[0];
+    return ((x && x.fiscal) || e.fiscal || "").trim();
+  }
+
+  function carregarNfse() {
+    clearTimeout(nfTimer);
+    return api("/api/nfse").then(function (j) {
+      NF = { empresas: j.empresas || [], competencias: j.competencias || [], rodada: j.rodada || {}, pedidos: j.pedidos || [],
+             atual: j.competencia_atual || "", sincronizado_em: j.sincronizado_em || "", erro: j.erro || "" };
+      preencherFiltrosNfse();
+      renderNfse();
+      if (ABA === "nfse") nfTimer = setTimeout(carregarNfse, NF.rodada.rodando ? 20000 : 60000);
+    }).catch(function (e) { $("nf-frase").textContent = "Não consegui carregar: " + e.message; });
+  }
+
+  function preencherFiltrosNfse() {
+    var sel = $("nf-comp"), atual = sel.value;
+    var comps = NF.competencias.slice();
+    if (NF.atual && comps.indexOf(NF.atual) < 0) comps.push(NF.atual);
+    comps.sort().reverse();
+    sel.textContent = "";
+    comps.forEach(function (c) { sel.appendChild(el("option", { value: c, texto: nfComp(c) })); });
+    sel.value = comps.indexOf(atual) >= 0 ? atual : (NF.rodada.rodando && NF.rodada.comp) || comps[0] || "";
+    var rs = $("nf-resp"), r0 = rs.value, nomes = {};
+    NF.empresas.forEach(function (e) { var f = nfFiscal(e); if (f) nomes[f] = 1; });
+    while (rs.options.length > 1) rs.remove(1);
+    Object.keys(nomes).sort().forEach(function (n) { rs.appendChild(el("option", { value: n, texto: n })); });
+    rs.appendChild(el("option", { value: "-", texto: "Sem responsável" }));
+    rs.value = r0;
+    if (!NF_RESP_INICIAL && window.PAINEL_USUARIO) {   // abre nas empresas de quem entrou (se for do Fiscal)
+      NF_RESP_INICIAL = true;
+      var eu = primeiroNome(window.PAINEL_USUARIO);
+      Object.keys(nomes).forEach(function (n) { if (primeiroNome(n) === eu) rs.value = n; });
+    }
+  }
+
+  function nfFiltradas() {
+    var resp = $("nf-resp").value, sit = $("nf-situacao").value, tipo = $("nf-tipo").value;
+    var busca = semAcento($("nf-busca").value.trim()), dig = busca.replace(/\D/g, "");
+    return NF.empresas.filter(function (e) {
+      var c = nfDadosComp(e), f = nfFiscal(e);
+      if (resp === "-" ? f : (resp && f !== resp)) return false;
+      if (sit === "iss" ? !(nfIss(c) > 0) : (sit && nfGrupo(c) !== sit)) return false;
+      if (tipo === "P" && !c.prestadas) return false;
+      if (tipo === "T" && !c.tomadas) return false;
+      if (busca && semAcento(e.codigo + " " + e.nome).indexOf(busca) < 0 && !(dig.length >= 4 && e.cnpj.indexOf(dig) >= 0)) return false;
+      return true;
+    });
+  }
+
+  function renderNfse() {
+    var comp = $("nf-comp").value, rod = NF.rodada || {};
+    var cont = { com_notas: 0, sem_notas: 0, fila: 0, atencao: 0, iss: 0 }, tot = { p: 0, t: 0, pv: 0, tv: 0, iss: 0 };
+    NF.empresas.forEach(function (e) {
+      var c = nfDadosComp(e);
+      cont[nfGrupo(c)]++;
+      if (nfIss(c) > 0) { cont.iss++; tot.iss += nfIss(c); }
+      tot.p += c.prestadas || 0; tot.t += c.tomadas || 0; tot.pv += c.valor_prestadas || 0; tot.tv += c.valor_tomadas || 0;
+    });
+    Object.keys(cont).forEach(function (k) { $("nf-n-" + k).textContent = cont[k]; });
+    $("nf-tot-p").textContent = tot.p.toLocaleString("pt-BR");
+    $("nf-tot-pv").textContent = nfRs(tot.pv);
+    $("nf-tot-t").textContent = tot.t.toLocaleString("pt-BR");
+    $("nf-tot-tv").textContent = nfRs(tot.tv);
+    $("nf-tot-iss").textContent = nfRs(tot.iss);
+    // andamento da busca
+    var rodandoAqui = rod.rodando && rod.comp === comp;
+    $("nf-andamento").hidden = !rodandoAqui;
+    if (rodandoAqui) {
+      var feitas = rod.total ? (rod.feitas || 0) : (cont.com_notas + cont.sem_notas + cont.atencao);
+      var total = rod.total || NF.empresas.length;
+      var agora = rod.atual && NF.empresas.filter(function (e) { return e.cnpj === rod.atual; })[0];
+      $("nf-and-tit").textContent = "Buscando " + nfComp(comp) + ": " + feitas + " de " + total + " empresas.";
+      $("nf-and-det").textContent = (agora ? "Agora: " + agora.codigo + " " + agora.nome + ". " : "") +
+        "Começou às " + String(rod.inicio || "").slice(11, 16) + ". A tela se atualiza sozinha.";
+      $("nf-and-barra").max = total || 1;
+      $("nf-and-barra").value = feitas;
+    }
+    var pedido = NF.pedidos.indexOf(comp) >= 0;
+    $("nf-frase").textContent = NF.erro ? "Erro no resumo: " + NF.erro :
+      pedido ? "Busca de " + nfComp(comp) + " pedida: o computador do escritório começa em até 5 minutos." :
+      rodandoAqui ? "Busca em andamento." :
+      (rod.fim && rod.comp ? "Última busca completa: " + nfComp(rod.comp) + ", terminou em " + dataHoraBr(rod.fim) + "." : "") +
+      (NF.sincronizado_em ? " Dados enviados pelo computador do escritório em " + dataHoraBr(new Date(NF.sincronizado_em).toLocaleString("sv").replace(" ", "T")) + "." : "");
+    $("nf-buscar").disabled = !!(pedido || rod.rodando);
+    $("nf-buscar").textContent = rod.rodando ? "Busca em andamento…" : pedido ? "Busca pedida" : "Buscar " + nfComp(comp) + " de novo";
+    Array.prototype.forEach.call(document.querySelectorAll("[data-nf-filtro]"), function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-nf-filtro") === $("nf-situacao").value ? "true" : "false");
+    });
+    // tabela
+    var lista = nfFiltradas(), tb = $("nf-linhas");
+    lista.sort(function (a, b) {   // quem precisa de atenção e quem tem notas primeiro
+      var ordem = { atencao: 0, com_notas: 1, fila: 2, sem_notas: 3 };
+      var ca = nfDadosComp(a), cb = nfDadosComp(b);
+      return (ordem[nfGrupo(ca)] - ordem[nfGrupo(cb)]) || ((Number(a.codigo) || 9e9) - (Number(b.codigo) || 9e9));
+    });
+    tb.textContent = "";
+    lista.forEach(function (e) {
+      var c = nfDadosComp(e), s = NF_SIT[c.situacao] || ["neutro", c.situacao];
+      var sit = el("td", { "data-rotulo": "Situação" }, [el("span", { classe: "chip chip-" + s[0], texto: s[1] })]);
+      if (c.situacao === "sem_procuracao") sit.firstChild.title = "O cliente precisa dar procuração eletrônica à Staff (e-CAC) para o robô baixar as notas.";
+      else if (c.mensagem) sit.appendChild(el("span", { classe: "mini", texto: c.mensagem }));
+      if (c.gerado_em && NF_GRUPO[c.situacao] !== "fila") sit.appendChild(el("span", { classe: "mini", texto: "em " + dataHoraBr(c.gerado_em) }));
+      function num(q, v) {
+        return q ? [el("strong", { texto: q + (q === 1 ? " nota" : " notas") }), el("span", { classe: "mini", texto: nfRs(v) })]
+                 : [el("span", { classe: "zero", texto: "–" })];
+      }
+      var iss = el("td", { classe: "nf-num", "data-rotulo": "ISS fora do DAS" });
+      if (nfIss(c) > 0) {
+        iss.appendChild(el("strong", { texto: nfRs(c.iss_a_pagar) }));
+        var det = [];
+        if (c.iss_guia) det.push("guia " + nfRs(c.iss_guia));
+        if (c.iss_retido_recolher) det.push("retido " + nfRs(c.iss_retido_recolher));
+        iss.appendChild(el("span", { classe: "mini", texto: det.join(" · ") }));
+      } else if (c.simples_base) iss.appendChild(el("span", { classe: "mini", texto: "Simples: vai no DAS" }));
+      else iss.appendChild(el("span", { classe: "zero", texto: "–" }));
+      if (c.iss_conferir) iss.appendChild(el("span", { classe: "mini", texto: "⚠️ " + c.iss_conferir + " nota(s) sem ISS: conferir" }));
+      var acoes = el("td", { classe: "acoes" });
+      if (c.prestadas || c.tomadas) acoes.appendChild(el("button", { type: "button", classe: "btn btn-acao principal", "data-nf-ver": e.cnpj, texto: "Ver notas" }));
+      var resp = nfFiscal(e);
+      tb.appendChild(el("tr", { classe: nfGrupo(c) === "atencao" ? "nf-atencao" : "" }, [
+        el("td", { "data-rotulo": "Empresa" }, [el("strong", { texto: (e.codigo || "?") + " " }), document.createTextNode(e.nome || ""),
+          el("span", { classe: "mini", texto: cnpjFmt(e.cnpj) + (resp ? " · Fiscal: " + resp : "") })]),
+        sit,
+        el("td", { classe: "nf-num", "data-rotulo": "Prestadas" }, num(c.prestadas, c.valor_prestadas)),
+        el("td", { classe: "nf-num", "data-rotulo": "Tomadas" }, num(c.tomadas, c.valor_tomadas)),
+        iss, acoes
+      ]));
+    });
+    $("nf-contagem").textContent = lista.length + " de " + NF.empresas.length + " empresas · competência " + nfComp(comp);
+    $("nf-vazio").hidden = lista.length > 0;
+  }
+
+  function nfBaixar(nome, linhas) {   // planilha CSV (abre no Excel)
+    var txt = "﻿" + linhas.map(function (l) {
+      return l.map(function (v) { v = v === null || v === undefined ? "" : String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(";");
+    }).join("\r\n");
+    var a = el("a", { href: URL.createObjectURL(new Blob([txt], { type: "text/csv;charset=utf-8" })), download: nome });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  }
+  function br(v) { return Number(v || 0).toFixed(2).replace(".", ","); }
+
+  $("nf-planilha").addEventListener("click", function () {
+    var comp = $("nf-comp").value;
+    var linhas = [["Código", "Empresa", "CNPJ", "Responsável Fiscal", "Situação", "Prestadas (qtd)", "Prestadas (R$)", "Tomadas (qtd)",
+                   "Tomadas (R$)", "Canceladas", "ISS a pagar fora do DAS", "ISS em guia", "ISS retido a recolher", "Base Simples (ISS no DAS)", "Atualizado em"]];
+    nfFiltradas().forEach(function (e) {
+      var c = nfDadosComp(e);
+      linhas.push([e.codigo, e.nome, cnpjFmt(e.cnpj), nfFiscal(e), (NF_SIT[c.situacao] || [0, c.situacao])[1], c.prestadas || 0, br(c.valor_prestadas),
+                   c.tomadas || 0, br(c.valor_tomadas), c.canceladas || 0, br(c.iss_a_pagar), br(c.iss_guia), br(c.iss_retido_recolher),
+                   br(c.simples_base), c.gerado_em ? dataHoraBr(c.gerado_em) : ""]);
+    });
+    nfBaixar("NFS-e " + comp.slice(5) + "-" + comp.slice(0, 4) + " resumo.csv", linhas);
+  });
+
+  $("nf-buscar").addEventListener("click", function () {
+    var comp = $("nf-comp").value;
+    if (!confirm("Buscar de novo as NFS-e de " + nfComp(comp) + " de todas as empresas?\n\nLeva cerca de 1 hora. As notas já baixadas não se perdem: só entram as novas.")) return;
+    api("/api/robo/competencia", { competencia: comp }).then(function () {
+      toast(window.PAINEL_API ? "Pedido enviado. O computador do escritório começa em até 5 minutos." : "Busca iniciada.");
+      return carregarNfse();
+    }).catch(function (e) { erroGeral(e.message); });
+  });
+
+  // janela "Ver notas"
+  var NFD = { linhas: [], tipo: "", emp: null, comp: "" };
+  var NFD_RET = { "1": "Não retido", "2": "Retido pelo tomador", "3": "Retido pelo intermediário" };
+  var NFD_SIT = { N: "Normal", C: "Cancelada", S: "Substituída" };
+  function renderNfd() {
+    var tb = $("nfd-linhas"), soma = { v: 0, i: 0, n: 0 };
+    tb.textContent = "";
+    var linhas = NFD.linhas.filter(function (l) { return !NFD.tipo || l[0] === NFD.tipo; });
+    linhas.forEach(function (l) {
+      if (l[9] === "N") { soma.v += l[5]; soma.i += l[6]; soma.n++; }
+      tb.appendChild(el("tr", { classe: l[9] === "N" ? "" : "cancelada" }, [
+        el("td", { "data-rotulo": "Tipo", texto: l[0] === "P" ? "Prestada" : "Tomada" }),
+        el("td", { "data-rotulo": "Nº", texto: l[1] }),
+        el("td", { "data-rotulo": "Emissão", texto: dataBr(l[2]) }),
+        el("td", { "data-rotulo": l[0] === "P" ? "Cliente (tomador)" : "Fornecedor (prestador)" }, [document.createTextNode(l[4] || "—"), el("span", { classe: "mini", texto: l[3] || "" })]),
+        el("td", { classe: "nf-num", "data-rotulo": "Valor", texto: nfRs(l[5]) }),
+        el("td", { classe: "nf-num", "data-rotulo": "ISS", texto: l[6] ? nfRs(l[6]) : "–" }),
+        el("td", { "data-rotulo": "Retenção", texto: (NFD_RET[l[7]] || "") + (l[8] ? " · " + l[8] : "") }),
+        el("td", { "data-rotulo": "Situação", texto: NFD_SIT[l[9]] || l[9] })
+      ]));
+    });
+    if (linhas.length) {
+      tb.appendChild(el("tr", {}, [el("td", { colspan: "4", texto: "Total das válidas (" + soma.n + ")" }),
+        el("td", { classe: "nf-num", texto: nfRs(soma.v) }), el("td", { classe: "nf-num", texto: nfRs(soma.i) }), el("td", { colspan: "2" })]));
+      tb.lastChild.className = "nfd-total";
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("[data-nfd-tipo]"), function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-nfd-tipo") === NFD.tipo ? "true" : "false");
+    });
+    $("nfd-csv").disabled = !linhas.length;
+  }
+  $("nf-linhas").addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-nf-ver]");
+    if (!b) return;
+    var e = NF.empresas.filter(function (x) { return x.cnpj === b.getAttribute("data-nf-ver"); })[0];
+    if (!e) return;
+    var comp = $("nf-comp").value, c = nfDadosComp(e);
+    NFD = { linhas: [], tipo: "", emp: e, comp: comp };
+    $("dlg-nfse-tit").textContent = e.codigo + " " + e.nome + " · " + nfComp(comp);
+    $("nfd-resumo").textContent = (c.prestadas || 0) + " prestada(s), " + nfRs(c.valor_prestadas) + " · " + (c.tomadas || 0) + " tomada(s), " +
+      nfRs(c.valor_tomadas) + (c.canceladas ? " · " + c.canceladas + " cancelada(s)" : "") +
+      (nfIss(c) > 0 ? " · ISS a pagar fora do DAS: " + nfRs(c.iss_a_pagar) + " (⚠️ revisar com o Fiscal)" : "");
+    $("nfd-pasta").textContent = "No Drive: 1CLIENTES › pasta do cliente " + e.codigo + " › FISCAL › XML › " + comp.slice(0, 4) + " › " + comp.slice(5) +
+      " › NFS-e COMPETENCIA " + comp.slice(5) + "-" + comp.slice(0, 4) + " (ZIP com os XML + planilha completa).";
+    $("nfd-msg").hidden = false;
+    $("nfd-msg").textContent = "Carregando as notas…";
+    $("nfd-linhas").textContent = "";
+    $("dlg-nfse").showModal();
+    api("/api/nfse/notas?comp=" + encodeURIComponent(comp) + "&cnpj=" + e.cnpj).then(function (r) {
+      if (!r.notas) {
+        $("nfd-msg").textContent = r.sem_tabela ? "A lista de notas ainda não está liberada no site (falta rodar o SQL 08). Use a planilha do Drive."
+          : "A lista detalhada desta competência ainda não foi gerada. Ela aparece depois da próxima busca. Enquanto isso, use a planilha do Drive.";
+        return;
+      }
+      NFD.linhas = r.notas;
+      $("nfd-msg").hidden = true;
+      renderNfd();
+    }).catch(function (er) { $("nfd-msg").textContent = "Não consegui carregar: " + er.message; });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-nfd-tipo]"), function (b) {
+    b.addEventListener("click", function () { NFD.tipo = b.getAttribute("data-nfd-tipo"); renderNfd(); });
+  });
+  $("nfd-csv").addEventListener("click", function () {
+    var e = NFD.emp, comp = NFD.comp;
+    var linhas = [["Tipo", "Número", "Emissão", "CNPJ/CPF da outra parte", "Cliente / fornecedor", "Valor", "ISS", "Retenção", "Município", "Situação"]];
+    NFD.linhas.filter(function (l) { return !NFD.tipo || l[0] === NFD.tipo; }).forEach(function (l) {
+      linhas.push([l[0] === "P" ? "Prestada" : "Tomada", l[1], dataBr(l[2]), l[3], l[4], br(l[5]), br(l[6]), NFD_RET[l[7]] || "", l[8], NFD_SIT[l[9]] || l[9]]);
+    });
+    nfBaixar("NFS-e " + comp.slice(5) + "-" + comp.slice(0, 4) + " " + e.codigo + ".csv", linhas);
+  });
+
+  ["nf-resp", "nf-situacao", "nf-tipo"].forEach(function (id) { $(id).addEventListener("change", renderNfse); });
+  $("nf-comp").addEventListener("change", renderNfse);
+  $("nf-busca").addEventListener("input", renderNfse);
+  Array.prototype.forEach.call(document.querySelectorAll("[data-nf-filtro]"), function (b) {
+    b.addEventListener("click", function () {
+      var f = b.getAttribute("data-nf-filtro");
+      $("nf-situacao").value = $("nf-situacao").value === f ? "" : f;
+      renderNfse();
+    });
+  });
+  document.addEventListener("painel:aba", function (ev) { if (ev.detail === "nfse") carregarNfse(); });
+
   // ------------------------------------------------------------ aba SPED (Robô do SPED)
   var SPED = { itens: [], admin: false, pedidos: [] }, spTimer = null, SP_PESSOA_INICIAL = false;
   var SP_ROTULO = {
@@ -1299,7 +1566,130 @@
   });
   document.addEventListener("painel:aba", function (ev) { if (ev.detail === "sped") carregarSped(); });
 
-  window.PAINEL = { carregar: carregar, carregarRobo: carregarRobo, carregarSped: carregarSped, toast: toast, erroGeral: erroGeral };
+  // ------------------------------------------------------------ aba Robôs (só leitura)
+  var RB = null, rbTimer = null;
+  function carregarRobos() {
+    clearTimeout(rbTimer);
+    return api("/api/robos").then(function (j) {
+      RB = j || {};
+      renderRobos();
+    }).catch(function (e) { erroGeral("Erro: " + e.message + "."); })
+      .then(function () { if (ABA === "robos") rbTimer = setTimeout(carregarRobos, 60000); });
+  }
+  function rbQuando(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d)) return String(iso);
+    var min = Math.round((Date.now() - d.getTime()) / 60000);
+    if (min >= 0 && min < 1) return "agora há pouco";
+    if (min >= 0 && min < 60) return "há " + min + " min";
+    var hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    var hora = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+    if (d >= hoje && d < new Date(hoje.getTime() + 864e5)) return "hoje às " + hora;
+    if (d >= new Date(hoje.getTime() - 864e5) && d < hoje) return "ontem às " + hora;
+    return ("0" + d.getDate()).slice(-2) + "/" + ("0" + (d.getMonth() + 1)).slice(-2) + "/" + d.getFullYear() + " " + hora;
+  }
+  function rbComp(c) { return /^\d{4}-\d{2}$/.test(c || "") ? c.slice(5) + "/" + c.slice(0, 4) : (c || "—"); }
+  function rbReais(v) { return "R$ " + Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function rbNum(v) { return v === undefined || v === null ? "—" : v; }
+  var RB_SIT = {
+    ligado: ["● Ligado", "rb-verde"], rodando: ["● Rodando agora", "rb-verde"], pausado: ["⏸ Pausado", "rb-amarelo"],
+    desligado: ["○ Desligado", "rb-vermelho"], sob_pedido: ["Roda quando o Hugo pede", "rb-azul"],
+    sem_acesso: ["Sem acesso ao Drive", "rb-vermelho"], erro: ["Erro ao ler", "rb-vermelho"], desconhecido: ["Situação desconhecida", ""]
+  };
+  function rbCartao(titulo, r, numeros, extra, aba, nomeAba) {
+    r = r || {};
+    var sit = RB_SIT[r.situacao] || [r.situacao || "—", ""];
+    var pend = r.pendencias || [];
+    var dl = el("dl", { classe: "rb-numeros" }, numeros.map(function (n) {
+      return el("div", null, [el("dt", { texto: n[0] }), el("dd", { texto: String(n[1]) })]);
+    }));
+    var lista = pend.length ? el("ul", { classe: "rb-pend" }, pend.map(function (t) { return el("li", { texto: t }); }))
+      : el("ul", { classe: "rb-pend rb-nada" }, [el("li", { texto: "✔ Nada pendente" })]);
+    var filhos = [
+      el("div", { classe: "rb-cab" }, [el("h3", { texto: titulo }), el("span", { classe: "rb-sit " + sit[1], texto: sit[0] })]),
+      el("p", { classe: "rb-ultima", texto: "Última atividade: " + rbQuando(r.ultima) }),
+      dl, lista
+    ].concat(extra || []);
+    if (aba && $("tab-" + aba) && !$("tab-" + aba).hidden) {
+      var b = el("button", { type: "button", classe: "btn btn-sec", texto: "Abrir " + nomeAba });
+      b.addEventListener("click", function () { mostrarAba(aba); });
+      filhos.push(b);
+    }
+    return el("article", { classe: "rb-cartao" }, filhos);
+  }
+  function rbDetalhes(titulo, itens) {
+    if (!itens.length) return null;
+    return el("details", { classe: "rb-lista" }, [el("summary", { texto: titulo }),
+      el("ul", null, itens.map(function (f) { return el("li", null, f); }))]);
+  }
+  function renderRobos() {
+    var R = (RB && RB.robos) || RB || {};
+    var quando = (RB && RB.atualizado_em) || R.gerado_em || "";
+    var min = quando ? (Date.now() - new Date(quando).getTime()) / 60000 : 1e9;
+    var ok = min < 15;
+    var c = $("rb-computador");
+    c.textContent = "";
+    c.appendChild(el("span", { classe: "rb-bola " + (ok ? "rb-verde" : "rb-vermelho"), "aria-hidden": "true" }));
+    c.appendChild(document.createTextNode(ok
+      ? " Computador do escritório ligado · resumo de " + rbQuando(quando)
+      : " Sem notícias do computador do escritório" + (quando ? " desde " + rbQuando(quando) : "") + ". Ele pode estar desligado."));
+    var box = $("rb-cartoes");
+    box.textContent = "";
+    if (!R.notas && !R.sped && !R.arquivista && !R.das_mei) {
+      box.appendChild(el("p", { classe: "aviso-amarelo", texto: R.erro ? "Não consegui montar o resumo: " + R.erro
+        : "O resumo dos robôs ainda não chegou. O computador do escritório manda em até 5 minutos." }));
+      return;
+    }
+
+    var n = R.notas || {}, nf = n.nfse || {};
+    box.appendChild(rbCartao("Robô de notas (NF-e / NFS-e)", n, [
+      ["empresas com captura ligada", rbNum(n.empresas_ligadas)],
+      ["com NFS-e de " + rbComp(n.competencia), rbNum(nf.com_notas)],
+      ["sem procuração", rbNum(nf.sem_procuracao)]
+    ], [el("p", { classe: "rb-ultima", texto: n.agenda_ligada ? "Captura semanal ligada · próxima: " + rbQuando(n.proxima) : "Captura semanal desligada" })],
+    "robo", "Robô de notas"));
+
+    var s = R.sped || {};
+    box.appendChild(rbCartao("Robô do SPED", s, [
+      ["aguardando autorização", rbNum(s.prontos)],
+      ["transmitidos", rbNum(s.transmitidos)],
+      ["com erro ou recusados", (s.erros || 0) + (s.recusados || 0)]
+    ], null, "sped", "SPED"));
+
+    var a = R.arquivista || {}, t = a.totais || {};
+    var pcs = (a.computadores || []).map(function (p) {
+      return [p.computador + (p.usuario ? " (" + p.usuario + ")" : ""), el("span", { texto: " · último uso " + rbQuando(p.ultimo) + " · " + p.semana + " na semana" })];
+    });
+    var ult = (a.ultimos || []).map(function (u) {
+      return [(u.codigo ? u.codigo + " – " : "") + u.cliente, el("span", { texto: " · " + u.tipo + (u.competencia ? " " + u.competencia : "") + " · " + rbQuando(u.quando) + " · " + u.modo })];
+    });
+    box.appendChild(rbCartao("Robô Arquivista", a, [
+      ["guardados hoje", rbNum(t.hoje)],
+      ["nos últimos 7 dias", rbNum(t.semana)],
+      ["perguntados (7 dias)", rbNum(t.perguntados)]
+    ], [rbDetalhes("Computadores da equipe (" + pcs.length + ")", pcs), rbDetalhes("Últimos guardados", ult)]));
+
+    var m = R.das_mei || {}, ue = m.ultima_emissao || {};
+    var atr = (m.atrasados || []).map(function (x) {
+      return [x.codigo + " – " + x.nome, el("span", { texto: " · " + x.meses + " mês(es): " + (x.competencias || []).join(", ") + (x.total ? " · " + rbReais(x.total) : "") })];
+    });
+    var md = { ultima: ue.em };
+    Object.keys(m).forEach(function (k) { if (!(k in md)) md[k] = m[k]; });
+    box.appendChild(rbCartao("Robô do DAS-MEI", md, [
+      ["guias de " + rbComp(ue.competencia), rbNum(ue.guias)],
+      ["MEIs com DAS atrasado", (m.atrasados || []).length],
+      ["MEIs em dia", rbNum(m.em_dia)]
+    ], [
+      el("p", { classe: "rb-ultima", texto: "Pagamentos conferidos no PGMEI em: " + (m.verificado_em ? m.verificado_em.split("-").reverse().join("/") : "—") }),
+      rbDetalhes("MEIs com DAS atrasado (" + atr.length + ")", atr),
+      el("p", { classe: "rb-aviso", texto: "Este robô só roda quando o Hugo pede (cada guia gerada no PGMEI não se desfaz). Valores: os do último relatório de débitos." })
+    ]));
+  }
+  $("rb-atualizar").addEventListener("click", carregarRobos);
+  document.addEventListener("painel:aba", function (ev) { if (ev.detail === "robos") carregarRobos(); });
+
+  window.PAINEL = { carregar: carregar, carregarRobo: carregarRobo, carregarSped: carregarSped, carregarRobos: carregarRobos, toast: toast, erroGeral: erroGeral };
   $("btn-novo").hidden = true;   // abre no Painel; o botão de cadastro aparece na aba Certificados
   carregar().then(function () { return carregarRobo(); });
 })();

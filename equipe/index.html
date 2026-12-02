@@ -10,8 +10,8 @@
 <meta name="supabase-key" content="sb_publishable_sQOzzt2lNsfQQA7LEy87hA_OQkEqpOj">
 <meta name="color-scheme" content="light dark">
 <title>Área da equipe · Staff</title>
-<link rel="stylesheet" href="painel.css?v=df941bebf9">
-<link rel="stylesheet" href="online.css?v=df941bebf9">
+<link rel="stylesheet" href="painel.css?v=32b310fe27">
+<link rel="stylesheet" href="online.css?v=32b310fe27">
 <link rel="icon" href="../assets/img/favicon_staff-2-58x58.png">
 </head>
 <body class="sem-login">
@@ -101,6 +101,8 @@
 <nav class="abas" aria-label="Seções">
   <div class="abas-in" role="tablist">
     <button type="button" role="tab" class="aba" id="tab-painel" aria-selected="true" aria-controls="aba-painel">Painel</button>
+    <button type="button" role="tab" class="aba" id="tab-robos" aria-selected="false" aria-controls="aba-robos" tabindex="-1">Robôs</button>
+    <button type="button" role="tab" class="aba" id="tab-nfse" aria-selected="false" aria-controls="aba-nfse" tabindex="-1">NFS-e</button>
     <button type="button" role="tab" class="aba" id="tab-venc" aria-selected="false" aria-controls="aba-venc" tabindex="-1">Certificados</button>
     <button type="button" role="tab" class="aba" id="tab-robo" aria-selected="false" aria-controls="aba-robo" tabindex="-1">Robô de notas</button>
     <button type="button" role="tab" class="aba" id="tab-equipe" aria-selected="false" aria-controls="aba-equipe" tabindex="-1" hidden>Equipe</button>
@@ -149,6 +151,19 @@
     </div>
     <p class="mini">Os responsáveis vêm do Onvio Processos (Configure &gt; Responsabilidades). Para mudar o responsável de uma empresa, use <strong>Editar</strong> na aba Robô de notas.</p>
   </section>
+</div>
+
+<div id="aba-robos" role="tabpanel" aria-labelledby="tab-robos" hidden>
+  <section class="rb-topo">
+    <div>
+      <h2 class="pn-titulo">Robôs</h2>
+      <p class="pn-frase" id="rb-computador"><span class="rb-bola rb-cinza" aria-hidden="true"></span> Carregando…</p>
+    </div>
+    <button type="button" class="btn btn-sec" id="rb-atualizar">Atualizar</button>
+  </section>
+  <section class="rb-cartoes" id="rb-cartoes" aria-label="Situação de cada robô"></section>
+  <p class="mini">Só leitura: o computador do escritório manda o resumo a cada 5 minutos. "Ligado" do SPED e do
+    Arquivista vale para o computador do escritório; nos outros computadores aparece o último uso.</p>
 </div>
 
 <div id="aba-venc" role="tabpanel" aria-labelledby="tab-venc" hidden>
@@ -419,6 +434,73 @@
     <p>Pastas no Drive: <code>FISCAL\XML\ANO\MÊS\</code> com <code>NF-e ENTRADA</code>, <code>NF-e SAIDA</code>, <code>CT-e</code>, <code>NFS-e PRESTADAS</code> e <code>NFS-e TOMADAS</code>, e a planilha <code>indice-notas.csv</code> com todas as notas.</p>
   </details>
 </div>
+<div id="aba-nfse" role="tabpanel" aria-labelledby="tab-nfse" hidden>
+  <section class="sped-topo">
+    <div>
+      <h2 class="pn-titulo">NFS-e por competência</h2>
+      <p class="pn-frase" id="nf-frase">Carregando…</p>
+      <p class="mini">O robô baixa do Portal Nacional as notas de serviço <strong>prestadas</strong> e <strong>tomadas</strong> de cada empresa
+        (pela procuração da Staff) e guarda no Drive em <code>FISCAL\XML\ANO\MÊS\NFS-e COMPETENCIA MM-AAAA</code>
+        (XML em ZIP + planilha). Busca sozinho todo dia 2; aqui dá para pedir de novo.</p>
+    </div>
+    <div class="sped-acoes">
+      <label class="campo nf-campo-comp"><span>Competência</span><select id="nf-comp"></select></label>
+      <button type="button" class="btn btn-sec" id="nf-planilha">Baixar resumo (planilha)</button>
+      <button type="button" class="btn btn-laranja" id="nf-buscar">Buscar esta competência</button>
+    </div>
+  </section>
+  <div class="nf-andamento" id="nf-andamento" hidden>
+    <div class="nf-and-txt"><strong id="nf-and-tit">Buscando…</strong> <span id="nf-and-det"></span></div>
+    <progress id="nf-and-barra" max="100" value="0" aria-label="Andamento da busca"></progress>
+  </div>
+  <section class="pn-indicadores nf-ind" aria-label="Situação das empresas na competência">
+    <button type="button" class="ind" data-nf-filtro="com_notas"><span class="ind-n" id="nf-n-com_notas">–</span><span class="ind-t">baixadas, com notas</span></button>
+    <button type="button" class="ind" data-nf-filtro="sem_notas"><span class="ind-n" id="nf-n-sem_notas">–</span><span class="ind-t">sem notas no mês</span></button>
+    <button type="button" class="ind" data-nf-filtro="fila"><span class="ind-n" id="nf-n-fila">–</span><span class="ind-t">na fila ou buscando agora</span></button>
+    <button type="button" class="ind" data-nf-filtro="atencao"><span class="ind-n" id="nf-n-atencao">–</span><span class="ind-t">sem procuração ou com erro</span></button>
+    <button type="button" class="ind" data-nf-filtro="iss"><span class="ind-n" id="nf-n-iss">–</span><span class="ind-t" id="nf-t-iss">com ISS a pagar fora do DAS</span></button>
+  </section>
+  <section class="nf-totais" aria-label="Totais da competência">
+    <div><span class="nf-tot-rot">Notas prestadas</span><strong id="nf-tot-p">–</strong><span class="mini" id="nf-tot-pv"></span></div>
+    <div><span class="nf-tot-rot">Notas tomadas</span><strong id="nf-tot-t">–</strong><span class="mini" id="nf-tot-tv"></span></div>
+    <div><span class="nf-tot-rot">ISS a pagar fora do DAS</span><strong id="nf-tot-iss">–</strong><span class="mini">guia da Prefeitura + ISS retido em notas recebidas</span></div>
+  </section>
+  <section class="painel-lista">
+    <div class="nf-filtros">
+      <label class="campo"><span>Responsável (Fiscal)</span><select id="nf-resp"><option value="">Todos</option></select></label>
+      <label class="campo"><span>Situação</span>
+        <select id="nf-situacao">
+          <option value="">Todas</option><option value="com_notas">Baixadas, com notas</option>
+          <option value="sem_notas">Sem notas no mês</option><option value="fila">Na fila / buscando / não buscadas</option>
+          <option value="atencao">Sem procuração ou com erro</option><option value="iss">Com ISS a pagar fora do DAS</option>
+        </select>
+      </label>
+      <label class="campo"><span>Notas</span>
+        <select id="nf-tipo"><option value="">Todas</option><option value="P">Com notas prestadas</option><option value="T">Com notas tomadas</option></select>
+      </label>
+      <label class="campo nf-busca"><span>Buscar</span><input type="search" id="nf-busca" placeholder="código, empresa ou CNPJ"></label>
+    </div>
+    <p class="contagem" id="nf-contagem"></p>
+    <div class="tabela-wrap">
+      <table class="tabela tabela-nfse">
+        <thead>
+          <tr>
+            <th scope="col">Empresa</th>
+            <th scope="col">Situação</th>
+            <th scope="col" class="nf-num">Prestadas</th>
+            <th scope="col" class="nf-num">Tomadas</th>
+            <th scope="col" class="nf-num">ISS fora do DAS</th>
+            <th scope="col"><span class="sr-only">Ações</span></th>
+          </tr>
+        </thead>
+        <tbody id="nf-linhas"></tbody>
+      </table>
+    </div>
+    <p class="mini" id="nf-vazio" hidden>Nenhuma empresa com esse filtro.</p>
+  </section>
+  <p class="rodape-nota">O ISS é conferido pelas próprias notas (⚠️ revisar com o Fiscal): empresa do Simples paga o ISS no DAS; empresa fora do Simples paga em guia da Prefeitura;
+    e quem recebe nota com ISS retido recolhe esse ISS como responsável. Débitos antigos na Prefeitura não aparecem aqui.</p>
+</div>
 <div id="aba-sped" role="tabpanel" aria-labelledby="tab-sped" hidden>
   <section class="sped-topo">
     <div>
@@ -495,6 +577,41 @@
   </div>
 </div>
 </main>
+
+<!-- NFS-e: notas da empresa na competência -->
+<dialog id="dlg-nfse" aria-labelledby="dlg-nfse-tit" class="dlg-largo">
+  <div class="dlg">
+    <div class="dlg-topo">
+      <h2 id="dlg-nfse-tit">Notas da empresa</h2>
+      <button type="button" class="btn-icone" data-fechar aria-label="Fechar">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p class="dica" id="nfd-resumo"></p>
+    <div class="nfd-barra">
+      <div class="nfd-tipos" role="group" aria-label="Mostrar">
+        <button type="button" class="btn btn-sec" data-nfd-tipo="" aria-pressed="true">Todas</button>
+        <button type="button" class="btn btn-sec" data-nfd-tipo="P" aria-pressed="false">Prestadas</button>
+        <button type="button" class="btn btn-sec" data-nfd-tipo="T" aria-pressed="false">Tomadas</button>
+      </div>
+      <button type="button" class="btn btn-azul" id="nfd-csv">Baixar planilha destas notas</button>
+    </div>
+    <div class="tabela-wrap nfd-tabela">
+      <table class="tabela">
+        <thead>
+          <tr>
+            <th scope="col">Tipo</th><th scope="col">Nº</th><th scope="col">Emissão</th>
+            <th scope="col">Cliente / fornecedor</th><th scope="col" class="nf-num">Valor</th>
+            <th scope="col" class="nf-num">ISS</th><th scope="col">Retenção</th><th scope="col">Situação</th>
+          </tr>
+        </thead>
+        <tbody id="nfd-linhas"></tbody>
+      </table>
+    </div>
+    <p class="mini" id="nfd-msg" hidden></p>
+    <p class="mini" id="nfd-pasta"></p>
+  </div>
+</dialog>
 
 <!-- Cadastro / edição -->
 <dialog id="dlg-cert" aria-labelledby="dlg-cert-tit">
@@ -655,7 +772,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-<script src="online.js?v=df941bebf9"></script>
-<script src="painel.js?v=df941bebf9"></script>
+<script src="online.js?v=32b310fe27"></script>
+<script src="painel.js?v=32b310fe27"></script>
 </body>
 </html>
