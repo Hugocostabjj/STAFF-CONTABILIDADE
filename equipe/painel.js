@@ -1631,7 +1631,7 @@
   function rbNum(v) { return v === undefined || v === null ? "—" : v; }
   var RB_SIT = {
     ligado: ["● Ligado", "rb-verde"], rodando: ["● Rodando agora", "rb-verde"], pausado: ["⏸ Pausado", "rb-amarelo"],
-    desligado: ["○ Desligado", "rb-vermelho"], sob_pedido: ["Aguardando pedido", "rb-azul"],
+    desligado: ["○ Desligado", "rb-vermelho"], sob_pedido: ["Aguardando pedido", "rb-azul"], verificacao: ["Só conferência", "rb-azul"],
     sem_acesso: ["Sem acesso ao Drive", "rb-vermelho"], erro: ["Erro ao ler", "rb-vermelho"], desconhecido: ["Situação desconhecida", ""]
   };
   function rbCartao(titulo, r, numeros, extra, aba, nomeAba) {
@@ -1707,71 +1707,49 @@
       ["perguntados (7 dias)", rbNum(t.perguntados)]
     ], [rbDetalhes("Computadores da equipe (" + pcs.length + ")", pcs), rbDetalhes("Últimos guardados", ult)]));
 
-    var m = R.das_mei || {}, ue = m.ultima_emissao || {}, ped = m.pedido || {};
-    var md = { ultima: ue.em };
-    Object.keys(m).forEach(function (k) { if (!(k in md)) md[k] = m[k]; });
-    var extra = [
-      el("p", { classe: "rb-ultima", texto: "Pagamentos conferidos no PGMEI em: " + (m.verificado_em ? m.verificado_em.split("-").reverse().join("/") : "—") })
-    ];
-    if (ped.status) {
-      var PED_TXT = { pendente: "aguardando (o Claude emite do dia 1 ao 7, às 9h)", rodando: "emitindo agora", feito: "terminado", erro: "parou com erro" };
-      extra.push(el("p", { classe: "rb-ultima", texto: "Último pedido: " + rbComp(ped.competencia) + " · " + (PED_TXT[ped.status] || ped.status) +
-        (ped.resposta ? " · " + ped.resposta : "") }));
-    }
-    if (RB && RB.admin) {
-      var sel = el("select", { id: "rb-das-comp", "aria-label": "Competência do DAS-MEI" });
-      var d0 = new Date(); d0.setDate(1);
-      for (var i = 1; i <= 3; i++) {
-        var d = new Date(d0.getFullYear(), d0.getMonth() - i, 1);
-        var v = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2);
-        sel.appendChild(el("option", { value: v, texto: rbComp(v) }));
-      }
-      var bt = el("button", { type: "button", classe: "btn btn-laranja", texto: "Gerar DAS-MEI" });
-      if (ped.status === "pendente" || ped.status === "rodando") bt.disabled = true;
-      bt.addEventListener("click", function () {
-        var comp = sel.value;
-        if (!confirm("Gerar os DAS-MEI de " + rbComp(comp) + "?\n\nCada guia gerada no PGMEI é NOVA e não se desfaz. " +
-                     "O robô pula quem já pagou ou já tem a guia do mês e só emite a competência escolhida (atrasados não).\n\n" +
-                     "A emissão é feita pelo Claude no computador do escritório, do dia 1 ao dia 7 de cada mês, às 9h (o computador precisa estar ligado e com o app aberto). Pedido feito depois do dia 7 fica para o mês seguinte; para emitir antes, peça na conversa do Robô do DAS-MEI. " +
-                     "Se aparecer CAPTCHA, ele para e avisa.")) return;
-        bt.disabled = true;
-        api("/api/robos/das-mei", { competencia: comp }).then(function (r) {
-          toast(r.pendente ? "Pedido enviado. O computador do escritório recebe em até 5 minutos." : (r.resposta || "Pedido anotado."));
-          return carregarRobos();
-        }).catch(function (e) { bt.disabled = false; erroGeral(e.message); });
-      });
-      extra.push(el("div", { classe: "rb-acao" }, [el("label", { classe: "campo" }, [el("span", { texto: "Competência" }), sel]), bt]));
-    }
-    box.appendChild(rbCartao("Robô do DAS-MEI", md, [
-      ["guias de " + rbComp(ue.competencia), rbNum(ue.guias)],
+    var m = R.das_mei || {}, comp = rbComp(m.proxima_competencia);
+    box.appendChild(rbCartao("Robô do DAS-MEI", m, [
+      ["pagos de " + comp, rbNum(m.pagos_atual)],
+      ["a pagar de " + comp, rbNum(m.abertos_atual)],
       ["MEIs com DAS atrasado", (m.atrasados || []).length],
       ["MEIs em dia", rbNum(m.em_dia)]
-    ], extra));
+    ], [
+      el("p", { classe: "rb-aviso", texto: "Aqui é só conferência: a situação é lida no PGMEI nos dias 10 e 23. As guias são emitidas pela equipe na conversa do Robô do DAS-MEI." })
+    ]));
     renderRelacaoMei(m);
+  }
+  // "01/2021 … 12/2021" vira "2021 (12 meses)"; ano incompleto lista os meses
+  function rbCompsResumo(lista) {
+    var anos = {};
+    (lista || []).forEach(function (c) { var p = String(c).split("/"); (anos[p[1]] = anos[p[1]] || []).push(p[0]); });
+    return Object.keys(anos).sort().map(function (a) {
+      return anos[a].length === 12 ? a + " (ano todo)" : anos[a].join(", ") + "/" + a;
+    }).join(" · ");
   }
   function renderRelacaoMei(m) {
     var tb = $("rb-mei-linhas"), comp = rbComp(m.proxima_competencia);
     $("rb-mei-th-sit").textContent = "Situação " + comp;
-    $("rb-mei-th-guia").textContent = "Guia de " + comp;
+    $("rb-mei-th-guia").textContent = "A pagar de " + comp;
     tb.textContent = "";
     var lista = m.relacao || [];
     lista.forEach(function (r) {
       var sit = r.situacao_atual || "—", cls = /liquid/i.test(sit) ? "rb-ok" : (/devedor/i.test(sit) ? "rb-ruim" : "");
+      var txt = /liquid/i.test(sit) ? "✔ Paga" : (/vencer/i.test(sit) ? "A vencer (dia 20)" : sit);
       tb.appendChild(el("tr", null, [
         el("td", { texto: r.codigo }),
         el("td", { texto: r.nome }),
-        el("td", { classe: cls, texto: sit }),
-        el("td", { texto: r.guia_atual ? "✔ emitida" : "—" }),
+        el("td", { classe: cls, texto: txt }),
+        el("td", { classe: "num", texto: r.paga_atual ? "—" : (r.valor_atual ? rbReais(r.valor_atual) : "—") }),
         el("td", { classe: "num" + (r.meses ? " rb-ruim" : ""), texto: String(r.meses || 0) }),
-        el("td", { texto: r.meses ? (r.competencias || []).join(", ") : "em dia" }),
+        el("td", { texto: r.meses ? rbCompsResumo(r.competencias) : "em dia" }),
         el("td", { classe: "num", texto: r.total ? rbReais(r.total) : (r.meses ? "não lido" : "—") })
       ]));
     });
     $("rb-mei-vazio").hidden = lista.length > 0;
     var obs = [];
-    if (m.fora_lista) obs.push(m.fora_lista + " MEI(s) tiveram guia mas não têm código Domínio: não estão nesta lista nem na emissão automática.");
-    obs.push("Situação lida no PGMEI em " + (m.verificado_em ? m.verificado_em.split("-").reverse().join("/") : "—") +
-             ". Valores em atraso: os do último relatório de débitos (pagamentos dos últimos dias podem não aparecer).");
+    if (m.fora_lista) obs.push(m.fora_lista + " MEI(s) tiveram guia mas não têm código Domínio: não estão nesta lista.");
+    obs.push("Situação e valores lidos no PGMEI em " + (m.verificado_em ? m.verificado_em.split("-").reverse().join("/") : "—") +
+             " (verificação automática dias 10 e 23; pagamentos feitos depois disso ainda não aparecem).");
     $("rb-mei-obs").textContent = obs.join(" ");
   }
   $("rb-atualizar").addEventListener("click", carregarRobos);

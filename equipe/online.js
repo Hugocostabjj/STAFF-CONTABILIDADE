@@ -459,12 +459,6 @@
     "/api/robos": function () {
       return geral().then(function (g) { return { robos: g.dados.robos || {}, atualizado_em: g.em, admin: PAPEL === "admin" }; });
     },
-    "/api/robos/das-mei": function (b) {
-      if (PAPEL !== "admin") return Promise.reject(new Error("só o administrador pede a emissão do DAS-MEI"));
-      var comp = String((b && b.competencia) || "");
-      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(comp)) return Promise.reject(new Error("competência inválida"));
-      return pedir("das_mei_gerar", { competencia: comp }).then(function () { return { ok: true, pendente: true }; });
-    },
     "/api/sped": function () {
       return Promise.all([
         rest("GET", "sped_arquivos?select=*&order=recebido_em.desc&limit=1000"),
