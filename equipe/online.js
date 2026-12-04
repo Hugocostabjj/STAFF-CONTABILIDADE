@@ -1,6 +1,7 @@
 /*
   Área da equipe (versão online do painel de certificados e do robô de notas).
-  - Login, cadastro, "esqueci a senha" e nova senha pelo Supabase Auth (sem biblioteca externa).
+  - Login com e-mail e senha pelo Supabase Auth (sem biblioteca externa); botão do Google pronto, desligado (GOOGLE_LIGADO).
+    Contas criadas pelo administrador no Supabase (Authentication > Users > Add user); só os e-mails de EMAILS_OK (e do SQL 11).
   - Define window.PAINEL_API: o painel.js (o mesmo do computador) chama /api/... e aqui
     cada chamada vira uma consulta ao banco. As permissões valem NO BANCO (RLS):
     esconder botões aqui é só conforto.
@@ -99,7 +100,9 @@
   }
 
   // ------------------------------------------------------------ telas de acesso
-  var TELAS = ["login", "cadastro", "esqueci", "nova-senha", "sem-acesso", "carregando"];
+  var TELAS = ["login", "sem-acesso", "carregando"];
+  var EMAILS_OK = ["atendimento", "fiscal", "contabil", "pessoal"].map(function (n) { return n + "@staffassessoria.com"; });
+  var GOOGLE_LIGADO = false;   // mudar para true depois de ligar o Google no Supabase (aí o botão aparece)
   function mostrarTela(qual) {
     document.body.classList.toggle("sem-login", qual !== "app");
     TELAS.forEach(function (t) { $("tela-" + t).hidden = t !== qual; });
@@ -122,7 +125,7 @@
     mostrarTela("carregando");
     return rest("POST", "rpc/meu_papel", {}).then(function (papel) {
       PAPEL = papel || null;
-      if (!PAPEL || PAPEL === "robo") {
+      if (!PAPEL || PAPEL === "robo" || EMAILS_OK.indexOf(String(SESSAO.email || "").toLowerCase()) < 0) {
         $("sem-acesso-email").textContent = SESSAO.email;
         mostrarTela("sem-acesso");
         return;
@@ -144,10 +147,35 @@
     });
   }
 
+  function enderecoVolta() { return location.origin + location.pathname; }
+
+  // entrar: 1º o e-mail (Continuar), depois a senha — no estilo dos sistemas de mercado
+  function passoEmail() {
+    $("passo-senha").hidden = true;
+    $("campo-email").hidden = false;
+    $("login-senha").value = "";
+    $("login-botao").innerHTML = 'Continuar <span aria-hidden="true">▸</span>';
+    erroLogin("");
+    $("login-email").focus();
+  }
+  $("login-trocar").addEventListener("click", passoEmail);
   $("form-login").addEventListener("submit", function (ev) {
     ev.preventDefault();
-    var f = this, email = $("login-email").value.trim().toLowerCase(), senha = $("login-senha").value;
-    if (!email || !senha) { erroLogin("Preencha o e-mail e a senha."); return; }
+    var f = this, email = $("login-email").value.trim().toLowerCase();
+    if ($("passo-senha").hidden) {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { erroLogin("Digite um e-mail válido."); return; }
+      if (EMAILS_OK.indexOf(email) < 0) { erroLogin("Este e-mail não tem acesso à área da equipe."); return; }
+      erroLogin("");
+      $("login-email").value = email;
+      $("login-quem").textContent = email;
+      $("campo-email").hidden = true;
+      $("passo-senha").hidden = false;
+      $("login-botao").textContent = "Entrar";
+      $("login-senha").focus();
+      return;
+    }
+    var senha = $("login-senha").value;
+    if (!senha) { erroLogin("Digite a senha."); return; }
     erroLogin("");
     ocupado(f, true);
     chamar("/auth/v1/token?grant_type=password", { metodo: "POST", corpo: { email: email, password: senha } })
@@ -156,51 +184,11 @@
       .then(function () { ocupado(f, false); });
   });
 
-  function enderecoVolta() { return location.origin + location.pathname; }
-
-  $("form-cadastro").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var f = this, email = $("cad-email").value.trim().toLowerCase(), senha = $("cad-senha").value;
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { msg("cad-msg", "Digite um e-mail válido."); return; }
-    if (senha.length < 8 || !/[a-zA-Z]/.test(senha) || !/[0-9]/.test(senha)) { msg("cad-msg", "A senha precisa ter pelo menos 8 caracteres, com letras e números."); return; }
-    ocupado(f, true);
-    chamar("/auth/v1/signup?redirect_to=" + encodeURIComponent(enderecoVolta()), { metodo: "POST", corpo: { email: email, password: senha } })
-      .then(function (j) {
-        $("cad-senha").value = "";
-        if (j && j.access_token) { guardarSessao(sessaoDe(j)); return entrarNoPainel(); }
-        msg("cad-msg", "Pronto! Enviamos um e-mail para " + email + ". Clique no link do e-mail para confirmar e depois entre com a sua senha. Se não chegar, olhe o spam.", true);
-      })
-      .catch(function (e) { msg("cad-msg", e.message); })
-      .then(function () { ocupado(f, false); });
-  });
-
-  $("form-esqueci").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var f = this, email = $("esq-email").value.trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { msg("esq-msg", "Digite um e-mail válido."); return; }
-    ocupado(f, true);
-    chamar("/auth/v1/recover?redirect_to=" + encodeURIComponent(enderecoVolta()), { metodo: "POST", corpo: { email: email } })
-      .then(function () { msg("esq-msg", "Se este e-mail tiver cadastro, chega em instantes um link para criar uma senha nova. Olhe também o spam.", true); })
-      .catch(function (e) { msg("esq-msg", e.message); })
-      .then(function () { ocupado(f, false); });
-  });
-
-  $("form-nova-senha").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var f = this, senha = $("nova-senha").value;
-    if (senha.length < 8 || !/[a-zA-Z]/.test(senha) || !/[0-9]/.test(senha)) { msg("nova-msg", "A senha precisa ter pelo menos 8 caracteres, com letras e números."); return; }
-    ocupado(f, true);
-    token().then(function (t) { return chamar("/auth/v1/user", { metodo: "PUT", token: t, corpo: { password: senha } }); })
-      .then(function () { $("nova-senha").value = ""; return entrarNoPainel(); })
-      .catch(function (e) { msg("nova-msg", e.message); })
-      .then(function () { ocupado(f, false); });
-  });
-
-  Array.prototype.forEach.call(document.querySelectorAll("[data-ir]"), function (b) {
-    b.addEventListener("click", function () {
-      ["login-msg", "cad-msg", "esq-msg"].forEach(function (id) { msg(id, ""); });
-      mostrarTela(b.getAttribute("data-ir"));
-    });
+  // botão do Google (fica escondido até GOOGLE_LIGADO = true)
+  $("bloco-google").hidden = !GOOGLE_LIGADO;
+  $("btn-google").addEventListener("click", function () {
+    erroLogin("");
+    location.assign(URL_BASE + "/auth/v1/authorize?provider=google&redirect_to=" + encodeURIComponent(enderecoVolta()));
   });
 
   function sair() {
@@ -561,7 +549,7 @@
     ocupado(f, true);
     rest("POST", "equipe", { email: email, nome: nome, papel: papel, ativo: true }, "return=minimal").then(function () {
       f.reset();
-      window.PAINEL.toast(email + " liberado. Agora a pessoa entra nesta página e clica em \"Primeiro acesso\".");
+      window.PAINEL.toast(email + " liberado. Crie a senha dele no Supabase (Authentication > Users > Add user).");
       carregarEquipe();
     }).catch(function (e) {
       erroEquipe(/duplicate|23505|conflict/i.test(e.message) || e.status === 409 ? "Este e-mail já está na lista." : "Erro: " + e.message);
@@ -600,24 +588,26 @@
       erroLogin("A área da equipe ainda não foi configurada (falta o endereço do banco).");
       return;
     }
-    // volta do link do e-mail (confirmação de cadastro ou senha nova)
-    var h = new URLSearchParams(location.hash.slice(1));
-    if (h.get("error_description")) {
+    // volta do Google (o Supabase devolve a sessão ou o erro no endereço)
+    var h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search);
+    var erroVolta = h.get("error_description") || q.get("error_description");
+    if (erroVolta) {
       history.replaceState(null, "", enderecoVolta());
       mostrarTela("login");
-      erroLogin(erroTraduzido(h.get("error_description").replace(/\+/g, " ")));
+      erroVolta = erroVolta.replace(/\+/g, " ");
+      erroLogin(/database error|não autorizado|nao autorizado|saving new user/i.test(erroVolta)
+        ? "Esta conta Google não tem acesso. Entre com atendimento@, fiscal@, contabil@ ou pessoal@staffassessoria.com."
+        : erroTraduzido(erroVolta));
       return;
     }
     if (h.get("access_token")) {
-      var tipo = h.get("type");
       guardarSessao(sessaoDe({ access_token: h.get("access_token"), refresh_token: h.get("refresh_token"), expires_at: Number(h.get("expires_at")) || 0, expires_in: h.get("expires_in") }));
       history.replaceState(null, "", enderecoVolta());
       chamar("/auth/v1/user", { token: SESSAO.access_token }).then(function (u) {
         SESSAO.email = (u && u.email) || "";
         guardarSessao(SESSAO);
-        if (tipo === "recovery") mostrarTela("nova-senha");
-        else entrarNoPainel();
-      }).catch(function () { guardarSessao(null); mostrarTela("login"); erroLogin("O link expirou. Entre com a sua senha ou peça outro."); });
+        entrarNoPainel();
+      }).catch(function () { guardarSessao(null); mostrarTela("login"); erroLogin("Não foi possível concluir a entrada. Clique em Entrar com o Google de novo."); });
       return;
     }
     try { SESSAO = JSON.parse(localStorage.getItem(CHAVE_SESSAO) || "null"); } catch (e) { SESSAO = null; }
