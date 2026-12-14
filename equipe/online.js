@@ -554,11 +554,13 @@
       };
       return Promise.all([
         rest("GET", "contabil_regras?codigo=eq." + cod + "&select=id,codigo,texto,tipo,conta,historico,complemento,criado_por,atualizado_em&order=texto"),
-        rest("GET", "contabil_contas?codigo=eq." + cod + "&select=id,codigo,apelido,conta,ident&order=apelido"),
-        rest("GET", "contabil_planos?codigo=eq." + cod + "&select=contas,atualizado_em")
+        rest("GET", "contabil_contas?codigo=eq." + cod + "&select=*&order=apelido"),
+        rest("GET", "contabil_planos?codigo=eq." + cod + "&select=contas,atualizado_em"),
+        // SQL 15 (histórico de arquivos): se ainda não rodou, a tela funciona sem a visão por mês
+        rest("GET", "contabil_exportacoes?codigo=eq." + cod + "&select=*&order=atualizado_em.desc&limit=200").catch(function () { return []; })
       ]).then(function (r) {
         var p = r[2] && r[2][0];
-        return { regras: r[0] || [], contas: r[1] || [], plano: p ? p.contas : null, plano_em: p ? p.atualizado_em : "" };
+        return { regras: r[0] || [], contas: r[1] || [], plano: p ? p.contas : null, plano_em: p ? p.atualizado_em : "", exportacoes: r[3] || [] };
       }, semTabela);
     },
     "/api/contabil/regra": function (b) {
@@ -571,11 +573,18 @@
     },
     "/api/contabil/conta": function (b) {
       var x = b && b.conta || {}, linha = { codigo: x.codigo, apelido: x.apelido, conta: x.conta, ident: x.ident || "" };
+      if (x.tipo) { linha.tipo = x.tipo; linha.banco = x.banco || ""; linha.final = x.final || ""; }
       if (x.id) return rest("PATCH", "contabil_contas?id=eq." + encodeURIComponent(x.id), linha, "return=representation").then(function (l) { return { ok: true, conta: l && l[0] }; });
       return rest("POST", "contabil_contas", linha, "return=representation").then(function (l) { return { ok: true, conta: l && l[0] }; });
     },
     "/api/contabil/conta/excluir": function (b) {
       return rest("DELETE", "contabil_contas?id=eq." + encodeURIComponent(String(b && b.id || "")), null, "return=minimal").then(function () { return { ok: true }; });
+    },
+    "/api/contabil/exportacao": function (b) {
+      var x = b && b.exportacao || {};
+      return rest("POST", "contabil_exportacoes", { codigo: x.codigo, conta_id: x.conta_id || "", conta_nome: x.conta_nome || "", periodo_ini: x.periodo_ini || null,
+        periodo_fim: x.periodo_fim || null, total: x.total || 0, regra: x.regra || 0, meses: x.meses || {} }, "return=representation")
+        .then(function (l) { return { ok: true, exportacao: l && l[0] }; });
     },
     "/api/contabil/plano": function (b) {
       return rest("POST", "contabil_planos?on_conflict=codigo", { codigo: b.codigo, contas: b.contas || [] }, "resolution=merge-duplicates,return=minimal")

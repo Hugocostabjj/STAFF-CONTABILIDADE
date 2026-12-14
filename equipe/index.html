@@ -10,8 +10,8 @@
 <meta name="supabase-key" content="sb_publishable_sQOzzt2lNsfQQA7LEy87hA_OQkEqpOj">
 <meta name="color-scheme" content="light dark">
 <title>Área da equipe · Staff</title>
-<link rel="stylesheet" href="painel.css?v=5af385be8b">
-<link rel="stylesheet" href="online.css?v=5af385be8b">
+<link rel="stylesheet" href="painel.css?v=bf8d79eb55">
+<link rel="stylesheet" href="online.css?v=bf8d79eb55">
 <link rel="icon" href="../assets/img/favicon_staff-2-58x58.png">
 </head>
 <body class="sem-login">
@@ -668,142 +668,242 @@
   </section>
 </div>
 <div id="aba-cont" role="tabpanel" aria-labelledby="tab-cont" hidden>
-  <section class="sped-topo">
+  <section class="sped-topo cb-topo">
     <div>
-      <h2 class="pn-titulo">Robô contábil · extrato para a Domínio</h2>
-      <p class="pn-frase">Leia o extrato que o cliente mandou, confira as contas e baixe o arquivo pronto para importar na
-        Domínio Contabilidade. O que você corrigir vira <strong>regra</strong>: no mês seguinte o robô já classifica sozinho.</p>
-      <p class="mini">O extrato é lido <strong>só no seu computador</strong>: ele não é enviado para a internet nem fica guardado.
-        Ficam salvos apenas as regras, as contas do banco e o plano de contas de cada empresa.</p>
+      <h2 class="pn-titulo">Robô contábil</h2>
+      <p class="pn-frase">Extrato do banco, fatura do cartão e notas fiscais viram lançamentos prontos para importar na
+        Domínio. O que a equipe corrige vira <strong>regra</strong> e, no mês seguinte, o robô já classifica sozinho.</p>
     </div>
-  </section>
-
-  <section class="painel-lista cb-passo" aria-labelledby="cb-p1">
-    <h3 id="cb-p1"><span class="cb-num" aria-hidden="true">1</span> Empresa e conta do banco</h3>
-    <div class="filtros cb-filtros">
+    <div class="cb-empresa-box">
       <label class="campo cb-emp"><span>Empresa (código ou nome)</span>
         <input type="search" id="cb-empresa" list="cb-empresas" autocomplete="off" placeholder="ex.: 241 ou AGROTECH">
       </label>
       <datalist id="cb-empresas"></datalist>
-      <label class="campo"><span>Conta do banco (na Domínio)</span>
-        <select id="cb-conta" disabled><option value="">Escolha a empresa</option></select>
-      </label>
-      <button type="button" class="btn btn-sec" id="cb-conta-nova" disabled>+ Nova conta de banco</button>
     </div>
-    <form class="cb-nova-conta" id="cb-form-conta" hidden novalidate>
-      <label class="campo"><span>Nome da conta</span><input type="text" id="cb-nc-apelido" maxlength="60" placeholder="ex.: BANCO DO BRASIL"></label>
-      <label class="campo"><span>Código reduzido na Domínio</span><input type="text" id="cb-nc-conta" inputmode="numeric" maxlength="7" list="cb-plano-lista" placeholder="ex.: 5"></label>
-      <button type="submit" class="btn btn-laranja">Salvar conta</button>
-      <button type="button" class="btn btn-sec" id="cb-nc-cancelar">Cancelar</button>
-    </form>
-    <p class="aviso-erro" id="cb-msg" role="alert" hidden></p>
   </section>
+  <p class="aviso-erro" id="cb-msg" role="alert" hidden></p>
+  <p class="mini cb-sem-emp" id="cb-sem-emp">Escolha a empresa acima para começar.</p>
 
-  <section class="painel-lista cb-passo" aria-labelledby="cb-p2">
-    <h3 id="cb-p2"><span class="cb-num" aria-hidden="true">2</span> Extrato do cliente</h3>
-    <div class="cb-arquivo">
-      <label class="btn btn-azul cb-escolher"><input type="file" id="cb-arquivos" accept=".ofx,.ofc,.csv,.txt" multiple disabled> Escolher extrato (OFX ou planilha CSV)</label>
-      <span class="mini" id="cb-arq-info">Escolha a empresa primeiro.</span>
-    </div>
-    <details class="cb-ajuda">
-      <summary>Que arquivo usar?</summary>
-      <ul>
-        <li><strong>OFX</strong> (melhor): no internet banking, "Exportar extrato" → formato OFX / Money. Todo banco tem.</li>
-        <li><strong>Planilha CSV</strong>: com as colunas <em>data</em>, <em>histórico</em> (ou descrição) e <em>valor</em>
-          (ou <em>crédito</em> e <em>débito</em>). Saída com sinal de menos ou na coluna débito.</li>
-        <li>Extrato em PDF ainda não: peça o OFX ao cliente ou exporte do banco.</li>
-        <li>Pode escolher vários arquivos (vários meses): lançamentos repetidos são ignorados.</li>
-      </ul>
-    </details>
-  </section>
+  <nav class="cb-subabas" id="cb-subabas" aria-label="Opções do robô contábil" hidden>
+    <button type="button" class="cb-sub" data-cbaba="visao" aria-pressed="true">Visão geral</button>
+    <button type="button" class="cb-sub" data-cbaba="extrato" aria-pressed="false">Extrato bancário</button>
+    <button type="button" class="cb-sub" data-cbaba="cartao" aria-pressed="false">Cartão de crédito</button>
+    <button type="button" class="cb-sub" data-cbaba="notas" aria-pressed="false">Notas fiscais</button>
+    <button type="button" class="cb-sub" data-cbaba="contas" aria-pressed="false">Contas bancárias</button>
+    <button type="button" class="cb-sub" data-cbaba="plano" aria-pressed="false">Plano de contas</button>
+    <button type="button" class="cb-sub" data-cbaba="regras" aria-pressed="false">Regras</button>
+    <button type="button" class="cb-sub" data-cbaba="mais" aria-pressed="false">Comprovantes e acessos</button>
+  </nav>
 
-  <section class="painel-lista cb-passo" id="cb-sec-lanc" aria-labelledby="cb-p3" hidden>
-    <h3 id="cb-p3"><span class="cb-num" aria-hidden="true">3</span> Conferir os lançamentos</h3>
-    <div class="pn-indicadores cb-ind" aria-live="polite">
-      <div class="ind"><span class="ind-n" id="cb-n-total">0</span><span class="ind-t">lançamentos</span></div>
-      <div class="ind"><span class="ind-n" id="cb-n-regra">0</span><span class="ind-t">classificados pelas regras</span></div>
-      <button type="button" class="ind ind-alerta" id="cb-ver-falta"><span class="ind-n" id="cb-n-falta">0</span><span class="ind-t">sem conta (clique para ver)</span></button>
-      <div class="ind"><span class="ind-n cb-valor" id="cb-n-ent">0,00</span><span class="ind-t">entradas</span></div>
-      <div class="ind"><span class="ind-n cb-valor" id="cb-n-sai">0,00</span><span class="ind-t">saídas</span></div>
-    </div>
-    <div class="filtros">
-      <label class="campo"><span>Mostrar</span>
-        <select id="cb-mostrar"><option value="">Todos</option><option value="falta">Só os sem conta</option><option value="regra">Só os das regras</option><option value="manual">Só os que eu mudei</option></select>
-      </label>
-      <label class="campo campo-busca"><span>Buscar</span><input type="search" id="cb-busca" placeholder="histórico ou valor"></label>
-      <label class="campo"><span>Cód. histórico padrão</span><input type="text" id="cb-hist-padrao" inputmode="numeric" maxlength="7" placeholder="opcional"></label>
-    </div>
-    <p class="mini">Digite o <strong>código reduzido</strong> da conta de contrapartida (a conta do banco já entra sozinha: entrada = débito no banco;
-      saída = crédito no banco). Ao mudar uma linha, todas as iguais deste extrato mudam juntas e, com <strong>Lembrar</strong> marcado,
-      a regra fica salva para os próximos meses.</p>
-    <div class="tabela-wrap">
-      <table class="tabela cb-tabela">
-        <thead>
-          <tr>
-            <th scope="col">Data</th>
-            <th scope="col">Histórico do extrato</th>
-            <th scope="col" class="num">Valor</th>
-            <th scope="col">Conta</th>
-            <th scope="col">Hist.</th>
-            <th scope="col">Complemento</th>
-            <th scope="col">Lembrar</th>
-          </tr>
-        </thead>
-        <tbody id="cb-linhas"></tbody>
-      </table>
-    </div>
-    <p class="mini" id="cb-vazio" hidden>Nenhum lançamento com esse filtro.</p>
-    <datalist id="cb-plano-lista"></datalist>
-    <div class="cb-gerar">
-      <button type="button" class="btn btn-laranja" id="cb-gerar">Baixar arquivo para a Domínio (.txt)</button>
-      <button type="button" class="btn btn-sec" id="cb-conferencia">Baixar conferência (planilha)</button>
-      <span class="mini" id="cb-gerar-info"></span>
-    </div>
-    <details class="cb-ajuda">
-      <summary>Como importar na Domínio</summary>
-      <ol>
-        <li>Na Domínio Contabilidade, entre na empresa (o código da empresa precisa ser o mesmo do arquivo).</li>
-        <li>Menu <strong>Utilitários → Importação → Importador → Importar</strong>.</li>
-        <li>Tipo <strong>TXT</strong>, escolha o arquivo baixado e clique em <strong>OK</strong>.</li>
-        <li>Conjunto de dados: <strong>Lançamentos Contábeis em Lote (Leiaute Domínio Sistemas)</strong> → <strong>Importar</strong> → confira → <strong>Gravar</strong>.</li>
-        <li>Se esse conjunto não aparecer na lista, baixe-o na Central de Soluções da Domínio (solução 7584) e carregue em
-          <strong>Utilitários → Importação → Importador → Conjunto de dados</strong>.</li>
-        <li>Confira em <strong>Movimentos → Lançamentos</strong>. Importar o mesmo arquivo duas vezes duplica os lançamentos.</li>
-      </ol>
-      <p class="mini">Guarde o arquivo em <code>1CLIENTES\NOME DO CLIENTE CÓDIGO\CONTABIL\</code> se quiser deixar registrado.</p>
-    </details>
-  </section>
+  <!-- ===== Visão geral ===== -->
+  <div class="cb-painel" data-cbpainel="visao" hidden>
+    <section class="pn-indicadores cb-ind4" aria-label="Resumo da empresa">
+      <button type="button" class="ind" data-cbir="contas"><span class="ind-n" id="cb-v-contas">0</span><span class="ind-t">contas de banco e cartão</span></button>
+      <button type="button" class="ind" data-cbir="regras"><span class="ind-n" id="cb-v-regras">0</span><span class="ind-t">regras aprendidas</span></button>
+      <button type="button" class="ind" data-cbir="plano"><span class="ind-n" id="cb-v-plano">0</span><span class="ind-t">contas no plano</span></button>
+      <div class="ind"><span class="ind-n" id="cb-v-arqs">0</span><span class="ind-t">arquivos gerados para a Domínio</span></div>
+    </section>
+    <div id="cb-v-cards"></div>
+    <p class="mini" id="cb-v-vazio" hidden>Nenhuma conta cadastrada. Comece em <strong>Contas bancárias</strong>.</p>
+  </div>
 
-  <section class="painel-lista cb-passo" id="cb-sec-regras" aria-labelledby="cb-p4" hidden>
-    <h3 id="cb-p4">Regras desta empresa <span class="mini" id="cb-regras-n"></span></h3>
-    <p class="mini">Quando o histórico do extrato <strong>contém</strong> o texto da regra, o robô usa a conta da regra. Se mais de uma servir,
-      vale a de texto mais comprido (mais específica). Números (datas, documentos) são ignorados na comparação.</p>
-    <form class="cb-nova-regra" id="cb-form-regra" novalidate>
-      <label class="campo"><span>Histórico contém</span><input type="text" id="cb-nr-texto" maxlength="120" placeholder="ex.: TARIFA PACOTE"></label>
-      <label class="campo"><span>Vale para</span><select id="cb-nr-tipo"><option value="A">Entradas e saídas</option><option value="E">Só entradas</option><option value="S">Só saídas</option></select></label>
-      <label class="campo"><span>Conta</span><input type="text" id="cb-nr-conta" inputmode="numeric" maxlength="7" list="cb-plano-lista"></label>
-      <label class="campo"><span>Cód. hist.</span><input type="text" id="cb-nr-hist" inputmode="numeric" maxlength="7"></label>
-      <label class="campo"><span>Complemento fixo (opcional)</span><input type="text" id="cb-nr-comp" maxlength="200" placeholder="vazio = usa o histórico do extrato"></label>
-      <button type="submit" class="btn btn-laranja" id="cb-nr-salvar">Adicionar regra</button>
-      <button type="button" class="btn btn-sec" id="cb-nr-cancelar" hidden>Cancelar</button>
-    </form>
-    <div class="tabela-wrap">
-      <table class="tabela">
-        <thead><tr><th scope="col">Histórico contém</th><th scope="col">Vale para</th><th scope="col">Conta</th><th scope="col">Hist.</th><th scope="col">Complemento</th><th scope="col">Por</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
-        <tbody id="cb-regras"></tbody>
-      </table>
-    </div>
-    <p class="mini" id="cb-regras-vazio" hidden>Ainda não há regras. Elas aparecem aqui conforme você classifica os extratos.</p>
-  </section>
+  <!-- ===== Extrato bancário / Cartão de crédito (mesma tela) ===== -->
+  <div class="cb-painel" data-cbpainel="extrato" hidden>
+    <section class="painel-lista cb-passo" aria-labelledby="cb-p1">
+      <h3 id="cb-p1"><span class="cb-num" aria-hidden="true">1</span> <span id="cb-p1-tit">Conta do banco e extrato</span></h3>
+      <div class="filtros cb-filtros">
+        <label class="campo"><span id="cb-conta-rot">Conta do banco (na Domínio)</span>
+          <select id="cb-conta" disabled><option value="">Cadastre uma conta</option></select>
+        </label>
+        <button type="button" class="btn btn-sec" data-cbir="contas">+ Cadastrar conta</button>
+        <label class="btn btn-azul cb-escolher"><input type="file" id="cb-arquivos" accept=".ofx,.ofc,.csv,.txt" multiple> <span id="cb-escolher-txt">Escolher extrato (OFX ou CSV)</span></label>
+      </div>
+      <p class="mini" id="cb-arq-info">Nenhum arquivo escolhido. O arquivo é lido <strong>só no seu computador</strong>: não vai para a internet nem fica guardado.</p>
+      <details class="cb-ajuda">
+        <summary>Que arquivo usar?</summary>
+        <ul>
+          <li><strong>OFX</strong> (melhor): no internet banking, "Exportar extrato" (ou fatura do cartão) → formato OFX / Money.</li>
+          <li><strong>Planilha CSV</strong>: colunas <em>data</em>, <em>histórico</em> (ou descrição) e <em>valor</em> (ou <em>crédito</em> e <em>débito</em>).</li>
+          <li>Pode escolher vários arquivos (vários meses): lançamentos repetidos e linhas de saldo são ignorados.</li>
+          <li>Carregue também as <strong>notas fiscais</strong> do período (aba Notas fiscais): o robô liga pagamento e recebimento à nota pelo valor.</li>
+        </ul>
+      </details>
+    </section>
 
-  <section class="painel-lista cb-passo" id="cb-sec-plano" aria-labelledby="cb-p5" hidden>
-    <h3 id="cb-p5">Plano de contas desta empresa <span class="mini" id="cb-plano-info"></span></h3>
-    <p class="mini">Opcional, mas ajuda muito: com o plano, a tela mostra o nome da conta, sugere ao digitar e avisa conta que não existe.
-      Na Domínio, gere o relatório do <strong>Plano de Contas</strong> e salve como planilha (CSV ou TXT) com o código reduzido,
-      a classificação e o nome da conta.</p>
-    <label class="btn btn-sec cb-escolher"><input type="file" id="cb-plano-arq" accept=".csv,.txt" disabled> Carregar plano de contas</label>
-  </section>
+    <section class="painel-lista cb-passo" id="cb-sec-lanc" aria-labelledby="cb-p3" hidden>
+      <h3 id="cb-p3"><span class="cb-num" aria-hidden="true">2</span> Conferir os lançamentos</h3>
+      <div class="pn-indicadores cb-ind" aria-live="polite">
+        <div class="ind"><span class="ind-n" id="cb-n-total">0</span><span class="ind-t">lançamentos</span></div>
+        <div class="ind"><span class="ind-n" id="cb-n-regra">0</span><span class="ind-t">classificados pelas regras</span></div>
+        <button type="button" class="ind ind-alerta" id="cb-ver-falta"><span class="ind-n" id="cb-n-falta">0</span><span class="ind-t">sem conta (clique para ver)</span></button>
+        <div class="ind"><span class="ind-n cb-valor" id="cb-n-ent">0,00</span><span class="ind-t">entradas</span></div>
+        <div class="ind"><span class="ind-n cb-valor" id="cb-n-sai">0,00</span><span class="ind-t">saídas</span></div>
+      </div>
+      <div class="filtros">
+        <label class="campo"><span>Mostrar</span>
+          <select id="cb-mostrar"><option value="">Todos</option><option value="falta">Só os sem conta</option><option value="regra">Só os das regras</option><option value="manual">Só os que eu mudei</option><option value="nota">Só os ligados a nota</option></select>
+        </label>
+        <label class="campo campo-busca"><span>Buscar</span><input type="search" id="cb-busca" placeholder="histórico ou valor"></label>
+        <label class="campo"><span>Cód. histórico padrão</span><input type="text" id="cb-hist-padrao" inputmode="numeric" maxlength="7" placeholder="opcional"></label>
+      </div>
+      <p class="mini">Digite o <strong>código reduzido</strong> da conta de contrapartida (a conta do banco ou do cartão entra sozinha).
+        Ao mudar uma linha, as iguais deste arquivo mudam juntas e, com <strong>Lembrar</strong> marcado, vira regra.</p>
+      <div class="tabela-wrap">
+        <table class="tabela cb-tabela">
+          <thead>
+            <tr>
+              <th scope="col">Data</th>
+              <th scope="col">Histórico</th>
+              <th scope="col" class="num">Valor</th>
+              <th scope="col">Conta</th>
+              <th scope="col">Hist.</th>
+              <th scope="col">Complemento</th>
+              <th scope="col">Lembrar</th>
+            </tr>
+          </thead>
+          <tbody id="cb-linhas"></tbody>
+        </table>
+      </div>
+      <p class="mini" id="cb-vazio" hidden>Nenhum lançamento com esse filtro.</p>
+      <div class="cb-gerar">
+        <button type="button" class="btn btn-laranja" id="cb-gerar">Baixar arquivo para a Domínio (.txt)</button>
+        <button type="button" class="btn btn-sec" id="cb-conferencia">Baixar conferência (planilha)</button>
+        <span class="mini" id="cb-gerar-info"></span>
+      </div>
+      <details class="cb-ajuda">
+        <summary>Como importar na Domínio</summary>
+        <ol>
+          <li>Na Domínio Contabilidade, entre na empresa (o código da empresa precisa ser o mesmo do arquivo).</li>
+          <li>Menu <strong>Utilitários → Importação → Importador → Importar</strong>.</li>
+          <li>Tipo <strong>TXT</strong>, escolha o arquivo baixado e clique em <strong>OK</strong>.</li>
+          <li>Conjunto de dados: <strong>Lançamentos Contábeis em Lote (Leiaute Domínio Sistemas)</strong> → <strong>Importar</strong> → confira → <strong>Gravar</strong>.</li>
+          <li>Se esse conjunto não aparecer, baixe-o na Central de Soluções da Domínio (solução 7584) e carregue em
+            <strong>Utilitários → Importação → Importador → Conjunto de dados</strong>.</li>
+          <li>Confira em <strong>Movimentos → Lançamentos</strong>. Importar o mesmo arquivo duas vezes duplica os lançamentos.</li>
+        </ol>
+        <p class="mini">Guarde o arquivo em <code>1CLIENTES\NOME DO CLIENTE CÓDIGO\CONTABIL\</code> se quiser deixar registrado.</p>
+      </details>
+    </section>
+  </div>
+
+  <!-- ===== Notas fiscais ===== -->
+  <div class="cb-painel" data-cbpainel="notas" hidden>
+    <section class="painel-lista cb-passo">
+      <h3>Notas fiscais do período (XML)</h3>
+      <p class="mini">Carregue os XML de NF-e, NFS-e e CT-e da empresa. O robô usa as notas para <strong>reconhecer pagamentos e
+        recebimentos</strong> no extrato (mesmo valor, data próxima): o lançamento ganha o nome do fornecedor ou cliente e o número da nota,
+        e as regras pelo nome passam a valer. As notas ficam <strong>só no seu computador</strong> enquanto a página está aberta.
+        Os XML que o Robô de notas baixa ficam em <code>1CLIENTES\NOME CÓDIGO\FISCAL\XML\ANO\MÊS\</code>.</p>
+      <div class="cb-arquivo">
+        <label class="btn btn-azul cb-escolher"><input type="file" id="cb-xml" accept=".xml" multiple> Escolher XML</label>
+        <label class="btn btn-sec cb-escolher"><input type="file" id="cb-xml-pasta" webkitdirectory multiple> Escolher uma pasta inteira</label>
+        <button type="button" class="btn btn-sec" id="cb-xml-limpar" hidden>Tirar as notas carregadas</button>
+        <span class="mini" id="cb-xml-info">Nenhuma nota carregada.</span>
+      </div>
+      <div class="filtros" id="cb-notas-filtros" hidden>
+        <label class="campo"><span>Mostrar</span>
+          <select id="cb-notas-mostrar"><option value="">Todas</option><option value="E">Entradas (compras)</option><option value="S">Saídas (vendas)</option><option value="usada">Ligadas ao extrato</option><option value="livre">Sem pagamento/recebimento no extrato</option></select>
+        </label>
+        <label class="campo campo-busca"><span>Buscar</span><input type="search" id="cb-notas-busca" placeholder="número, nome ou valor"></label>
+      </div>
+      <div class="tabela-wrap" id="cb-notas-wrap" hidden>
+        <table class="tabela">
+          <thead><tr><th scope="col">Tipo</th><th scope="col">Número</th><th scope="col">Emissão</th><th scope="col">Entrada/Saída</th><th scope="col">Fornecedor / cliente</th><th scope="col" class="num">Valor</th><th scope="col">Parcelas</th><th scope="col">No extrato</th></tr></thead>
+          <tbody id="cb-notas"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===== Contas bancárias ===== -->
+  <div class="cb-painel" data-cbpainel="contas" hidden>
+    <section class="painel-lista cb-passo">
+      <h3>Contas bancárias e cartões da empresa</h3>
+      <p class="mini">Cada conta do banco ou cartão de crédito da empresa e o <strong>código reduzido</strong> dela na Domínio.
+        O número completo da conta não é guardado: só os 4 últimos dígitos, se você quiser, para reconhecer.</p>
+      <form class="cb-form" id="cb-form-conta" novalidate>
+        <label class="campo"><span>Tipo</span><select id="cb-fc-tipo"><option value="banco">Conta bancária</option><option value="cartao">Cartão de crédito</option></select></label>
+        <label class="campo"><span>Banco</span><select id="cb-fc-banco"></select></label>
+        <label class="campo"><span>Nome (como a equipe chama)</span><input type="text" id="cb-fc-apelido" maxlength="60" placeholder="ex.: BB MOVIMENTO"></label>
+        <label class="campo"><span>Final da conta (opcional)</span><input type="text" id="cb-fc-final" inputmode="numeric" maxlength="4" placeholder="ex.: 1234"></label>
+        <label class="campo"><span>Código reduzido na Domínio</span><input type="text" id="cb-fc-conta" inputmode="numeric" maxlength="7" list="cb-plano-lista"></label>
+        <button type="submit" class="btn btn-laranja" id="cb-fc-salvar">Cadastrar</button>
+        <button type="button" class="btn btn-sec" id="cb-fc-cancelar" hidden>Cancelar</button>
+      </form>
+      <div class="tabela-wrap">
+        <table class="tabela">
+          <thead><tr><th scope="col">Tipo</th><th scope="col">Banco</th><th scope="col">Nome</th><th scope="col">Final</th><th scope="col">Conta na Domínio</th><th scope="col">Reconhece o OFX?</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+          <tbody id="cb-contas"></tbody>
+        </table>
+      </div>
+      <p class="mini" id="cb-contas-vazio" hidden>Nenhuma conta cadastrada ainda.</p>
+    </section>
+  </div>
+
+  <!-- ===== Plano de contas ===== -->
+  <div class="cb-painel" data-cbpainel="plano" hidden>
+    <section class="painel-lista cb-passo">
+      <h3>Plano de contas <span class="mini" id="cb-plano-info"></span></h3>
+      <p class="mini">Com o plano, a tela mostra o nome da conta, sugere ao digitar e não deixa usar conta que não existe.
+        Na Domínio, gere o relatório do <strong>Plano de Contas</strong> e salve como planilha (CSV ou TXT) com o código reduzido,
+        a classificação e o nome da conta. Carregar de novo substitui o plano salvo.</p>
+      <div class="cb-arquivo">
+        <label class="btn btn-azul cb-escolher"><input type="file" id="cb-plano-arq" accept=".csv,.txt"> Carregar plano de contas</label>
+        <label class="campo campo-busca"><span>Buscar</span><input type="search" id="cb-plano-busca" placeholder="código, classificação ou nome"></label>
+      </div>
+      <div class="tabela-wrap cb-plano-wrap">
+        <table class="tabela">
+          <thead><tr><th scope="col">Reduzido</th><th scope="col">Classificação</th><th scope="col">Nome</th><th scope="col">Usada em regras</th></tr></thead>
+          <tbody id="cb-plano"></tbody>
+        </table>
+      </div>
+      <p class="mini" id="cb-plano-vazio">Plano ainda não carregado.</p>
+    </section>
+  </div>
+
+  <!-- ===== Regras ===== -->
+  <div class="cb-painel" data-cbpainel="regras" hidden>
+    <section class="painel-lista cb-passo">
+      <h3>Regras desta empresa <span class="mini" id="cb-regras-n"></span></h3>
+      <p class="mini">Quando o histórico do extrato (ou o nome do fornecedor/cliente da nota ligada) <strong>contém</strong> o texto da regra,
+        o robô usa a conta da regra. Se mais de uma servir, vale a de texto mais comprido. Números (datas, documentos) são ignorados.</p>
+      <form class="cb-form" id="cb-form-regra" novalidate>
+        <label class="campo cb-largo"><span>Histórico ou nome contém</span><input type="text" id="cb-nr-texto" maxlength="120" placeholder="ex.: TARIFA PACOTE"></label>
+        <label class="campo"><span>Vale para</span><select id="cb-nr-tipo"><option value="A">Entradas e saídas</option><option value="E">Só entradas</option><option value="S">Só saídas</option></select></label>
+        <label class="campo"><span>Conta</span><input type="text" id="cb-nr-conta" inputmode="numeric" maxlength="7" list="cb-plano-lista"></label>
+        <label class="campo"><span>Cód. hist.</span><input type="text" id="cb-nr-hist" inputmode="numeric" maxlength="7"></label>
+        <label class="campo cb-largo"><span>Complemento fixo (opcional)</span><input type="text" id="cb-nr-comp" maxlength="200" placeholder="vazio = usa o histórico"></label>
+        <button type="submit" class="btn btn-laranja" id="cb-nr-salvar">Adicionar regra</button>
+        <button type="button" class="btn btn-sec" id="cb-nr-cancelar" hidden>Cancelar</button>
+      </form>
+      <label class="campo campo-busca cb-regras-busca"><span>Buscar</span><input type="search" id="cb-regras-busca" placeholder="texto ou conta"></label>
+      <div class="tabela-wrap">
+        <table class="tabela">
+          <thead><tr><th scope="col">Contém</th><th scope="col">Vale para</th><th scope="col">Conta</th><th scope="col">Hist.</th><th scope="col">Complemento</th><th scope="col">Por</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+          <tbody id="cb-regras"></tbody>
+        </table>
+      </div>
+      <p class="mini" id="cb-regras-vazio" hidden>Ainda não há regras. Elas aparecem aqui conforme a equipe classifica os extratos.</p>
+    </section>
+  </div>
+
+  <!-- ===== Comprovantes e acessos ===== -->
+  <div class="cb-painel" data-cbpainel="mais" hidden>
+    <section class="painel-lista cb-passo">
+      <h3>Comprovantes</h3>
+      <p>Ainda não. Ler comprovante em PDF ou foto exige leitura de imagem, que o robô (sem custo de uso) não faz.
+        Enquanto isso, as <strong>notas fiscais</strong> e as <strong>regras</strong> resolvem a maior parte dos lançamentos.</p>
+      <h3>Quem acessa</h3>
+      <p>O acesso é o mesmo da Área da equipe: o atendimento@ convida na tela <strong>Usuários</strong>. Quem tem permissão
+        <em>Pode editar</em> ou <em>Administrador</em> cria contas, regras e gera arquivos; <em>Só ver</em> apenas consulta.</p>
+      <h3>Dados da empresa</h3>
+      <p>Código, nome e CNPJ vêm da lista de <strong>Clientes</strong> (o CNPJ vai no cabeçalho do arquivo da Domínio).
+        Para corrigir, use a ficha da empresa em Clientes.</p>
+    </section>
+  </div>
+  <datalist id="cb-plano-lista"></datalist>
 </div>
+
 <div id="aba-down" role="tabpanel" aria-labelledby="tab-down" hidden>
   <section class="sped-topo">
     <div>
@@ -1223,7 +1323,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-<script src="online.js?v=5af385be8b"></script>
-<script src="painel.js?v=5af385be8b"></script>
+<script src="online.js?v=bf8d79eb55"></script>
+<script src="painel.js?v=bf8d79eb55"></script>
 </body>
 </html>

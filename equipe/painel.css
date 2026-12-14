@@ -754,3 +754,43 @@ dialog.dlg-ficha { width: min(760px, calc(100vw - 2rem)); }
 }
 .cb-ind { grid-template-columns: repeat(5, 1fr); }
 @media (max-width: 900px) { .cb-ind { grid-template-columns: repeat(2, 1fr); } }
+/* Robô contábil v2: sub-abas, cadastro, visão geral */
+.cb-topo { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-end; justify-content: space-between; }
+.cb-topo > div:first-child { flex: 1 1 24rem; }
+.cb-empresa-box { flex: 0 1 26rem; }
+.cb-sem-emp { margin: 1rem 0; }
+.cb-subabas { display: flex; flex-wrap: wrap; gap: .4rem; margin: 1rem 0; padding: .35rem; border-radius: var(--raio);
+  background: var(--superficie); border: 1px solid var(--linha); }
+.cb-sub { border: 0; background: transparent; color: var(--texto-2); font: inherit; font-weight: 600; padding: .5rem .85rem;
+  border-radius: 8px; cursor: pointer; }
+.cb-sub:hover { background: var(--neutro-bg); color: var(--texto); }
+.cb-sub[aria-pressed="true"] { background: var(--azul); color: #fff; }
+.cb-sub:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+.cb-form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-end; margin: .9rem 0; padding: .9rem;
+  border: 1px dashed var(--linha); border-radius: var(--raio); }
+.cb-form .cb-largo { flex: 1; min-width: 13rem; }
+.cb-regras-busca { margin: .5rem 0; max-width: 22rem; }
+.cb-plano-wrap { max-height: 60vh; overflow: auto; }
+.cb-tag-nota { background: var(--neutro-bg); color: var(--azul); text-transform: none; }
+.cb-ind4 { grid-template-columns: repeat(4, 1fr); margin-bottom: 1rem; }
+.cb-ind4 button.ind { cursor: pointer; text-align: left; font: inherit; }
+@media (max-width: 900px) { .cb-ind4 { grid-template-columns: repeat(2, 1fr); } }
+.cb-vcard { margin-bottom: 1rem; }
+.cb-vtopo { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+.cb-vtopo strong { font-size: 1.05rem; }
+.cb-vult { color: var(--texto-2); font-size: .85rem; }
+.cb-banco-sel { display: inline-grid; place-items: center; min-width: 2.4rem; height: 1.6rem; padding: 0 .35rem; border-radius: 6px;
+  background: var(--azul); color: #fff; font-size: .75rem; font-weight: 700; vertical-align: middle; }
+.cb-barras { display: flex; gap: 1rem; align-items: flex-end; margin-top: 1rem; padding: .5rem 0; overflow-x: auto; }
+.cb-barra { display: flex; flex-direction: column; align-items: center; gap: .25rem; min-width: 4.5rem; }
+.cb-barra-n { font-weight: 700; font-variant-numeric: tabular-nums; }
+.cb-barra-col { display: flex; align-items: flex-end; height: 9rem; width: 1.6rem; }
+.cb-barra-total { position: relative; display: flex; align-items: flex-end; width: 100%; border-radius: 4px 4px 0 0;
+  background: var(--neutro-bg); border: 1px solid var(--linha); overflow: hidden; }
+.cb-barra-regra { display: block; width: 100%; background: var(--azul); }
+.cb-barra-mes { font-size: .8rem; color: var(--texto-2); }
+.cb-barra-pct { font-size: .72rem; color: var(--texto-2); }
+.cb-legenda { margin-top: .4rem; }
+.cb-leg { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; vertical-align: middle; border: 1px solid var(--linha); }
+.cb-leg-total { background: var(--neutro-bg); }
+.cb-leg-regra { background: var(--azul); }
