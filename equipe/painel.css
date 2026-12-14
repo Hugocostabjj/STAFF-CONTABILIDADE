@@ -794,3 +794,22 @@ dialog.dlg-ficha { width: min(760px, calc(100vw - 2rem)); }
 .cb-leg { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; vertical-align: middle; border: 1px solid var(--linha); }
 .cb-leg-total { background: var(--neutro-bg); }
 .cb-leg-regra { background: var(--azul); }
+/* Robô contábil v3: início com todas as empresas */
+.cb-inicio-filtros { align-items: flex-end; }
+.cb-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); gap: 1rem; margin-top: .5rem; }
+.cb-card { display: flex; flex-direction: column; gap: .3rem; text-align: left; font: inherit; color: var(--texto); cursor: pointer;
+  background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 1rem; transition: border-color .15s, transform .15s; }
+.cb-card:hover { border-color: var(--azul); transform: translateY(-2px); }
+.cb-card:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+.cb-card-nome { font-weight: 700; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cb-card-cnpj { font-size: .8rem; color: var(--texto-2); font-variant-numeric: tabular-nums; }
+.cb-card-info { font-size: .85rem; color: var(--texto-2); }
+.cb-card-pend { color: var(--urgente); font-weight: 600; }
+.cb-card-abrir { margin-top: auto; align-self: flex-end; color: var(--azul); font-weight: 600; font-size: .9rem; }
+.cb-card .cb-barras { gap: .55rem; margin-top: .4rem; }
+.cb-card .cb-barra { min-width: 2.6rem; }
+.cb-card .cb-barra-col { height: 5.5rem; width: 1.2rem; }
+.cb-barra-so-notas .cb-barra-total { background: transparent; border-style: dashed; }
+.cb-emp-titulo { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; margin: .5rem 0 0; }
+.cb-emp-titulo strong { font-size: 1.1rem; }
+@media (prefers-reduced-motion: reduce) { .cb-card { transition: none; } .cb-card:hover { transform: none; } }

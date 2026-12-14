@@ -555,16 +555,19 @@
       return Promise.all([
         rest("GET", "contabil_regras?codigo=eq." + cod + "&select=id,codigo,texto,tipo,conta,historico,complemento,criado_por,atualizado_em&order=texto"),
         rest("GET", "contabil_contas?codigo=eq." + cod + "&select=*&order=apelido"),
-        rest("GET", "contabil_planos?codigo=eq." + cod + "&select=contas,atualizado_em"),
+        rest("GET", "contabil_planos?codigo=in.(" + cod + ",PADRAO)&select=codigo,contas,atualizado_em"),
         // SQL 15 (histórico de arquivos): se ainda não rodou, a tela funciona sem a visão por mês
         rest("GET", "contabil_exportacoes?codigo=eq." + cod + "&select=*&order=atualizado_em.desc&limit=200").catch(function () { return []; })
       ]).then(function (r) {
-        var p = r[2] && r[2][0];
-        return { regras: r[0] || [], contas: r[1] || [], plano: p ? p.contas : null, plano_em: p ? p.atualizado_em : "", exportacoes: r[3] || [] };
+        var p = (r[2] || []).filter(function (x) { return x.codigo === cod; })[0], pp = (r[2] || []).filter(function (x) { return x.codigo === "PADRAO"; })[0];
+        return { regras: r[0] || [], contas: r[1] || [], plano: p ? p.contas : null, plano_em: p ? p.atualizado_em : "",
+                 plano_padrao: pp ? pp.contas : null, plano_padrao_em: pp ? pp.atualizado_em : "", exportacoes: r[3] || [] };
       }, semTabela);
     },
     "/api/contabil/regra": function (b) {
       var x = b && b.regra || {}, linha = { codigo: x.codigo, texto: x.texto, tipo: x.tipo, conta: x.conta, historico: x.historico || 0, complemento: x.complemento || "" };
+      if (x.conta_id) linha.conta_id = x.conta_id;
+      else if (x.id) linha.conta_id = "";
       if (x.id) return rest("PATCH", "contabil_regras?id=eq." + encodeURIComponent(x.id), linha, "return=representation").then(function (l) { return { ok: true, regra: l && l[0] }; });
       return rest("POST", "contabil_regras", linha, "return=representation").then(function (l) { return { ok: true, regra: l && l[0] }; });
     },
@@ -574,11 +577,39 @@
     "/api/contabil/conta": function (b) {
       var x = b && b.conta || {}, linha = { codigo: x.codigo, apelido: x.apelido, conta: x.conta, ident: x.ident || "" };
       if (x.tipo) { linha.tipo = x.tipo; linha.banco = x.banco || ""; linha.final = x.final || ""; }
+      if (x.agencia || x.numero) { linha.agencia = x.agencia || ""; linha.numero = x.numero || ""; }
+      else if (x.id && x.tipo) { linha.agencia = ""; linha.numero = ""; }
       if (x.id) return rest("PATCH", "contabil_contas?id=eq." + encodeURIComponent(x.id), linha, "return=representation").then(function (l) { return { ok: true, conta: l && l[0] }; });
       return rest("POST", "contabil_contas", linha, "return=representation").then(function (l) { return { ok: true, conta: l && l[0] }; });
     },
     "/api/contabil/conta/excluir": function (b) {
       return rest("DELETE", "contabil_contas?id=eq." + encodeURIComponent(String(b && b.id || "")), null, "return=minimal").then(function () { return { ok: true }; });
+    },
+    // SQL 16: lançamentos salvos por mês, resumo de todas as empresas e notas das pastas do Drive
+    "/api/contabil/resumo": function () {
+      var sem16 = function (e) { if (/contabil_extratos|contabil_notas|PGRST205|42P01|404/i.test(e.message || "")) throw new Error("falta rodar o SQL 16 (robô contábil v3) no Supabase"); throw e; };
+      return Promise.all([
+        rest("GET", "contabil_extratos?select=codigo,conta_id,mes,total,regra,falta&limit=20000"),
+        rest("GET", "contabil_notas?select=codigo,mes,qtd&limit=20000")
+      ]).then(function (r) { return { extratos: r[0] || [], notas: r[1] || [] }; }, sem16);
+    },
+    "/api/contabil/extrato": function (b, q) {
+      if (b && b.extrato) {
+        var x = b.extrato, id = x.codigo + "|" + x.conta_id + "|" + x.mes;
+        if (!(x.linhas || []).length) return rest("DELETE", "contabil_extratos?id=eq." + encodeURIComponent(id), null, "return=minimal").then(function () { return { ok: true }; });
+        return rest("POST", "contabil_extratos?on_conflict=id", { id: id, codigo: x.codigo, conta_id: x.conta_id, mes: x.mes, linhas: x.linhas,
+          total: x.total || 0, regra: x.regra || 0, falta: x.falta || 0 }, "resolution=merge-duplicates,return=minimal").then(function () { return { ok: true }; });
+      }
+      var cod = String(q.get("codigo") || ""), conta = String(q.get("conta") || ""), mes = String(q.get("mes") || "");
+      if (!/^\d{4}-\d{2}$/.test(mes)) return Promise.reject(new Error("mês inválido"));
+      return rest("GET", "contabil_extratos?id=eq." + encodeURIComponent(cod + "|" + conta + "|" + mes) + "&select=linhas,atualizado_em")
+        .then(function (l) { return { linhas: l && l[0] ? l[0].linhas : [], atualizado_em: l && l[0] ? l[0].atualizado_em : "" }; });
+    },
+    "/api/contabil/notas": function (_b, q) {
+      var cod = String(q.get("codigo") || "").replace(/[^0-9A-Za-z]/g, ""), de = String(q.get("de") || ""), ate = String(q.get("ate") || "");
+      if (!cod || !/^\d{4}-\d{2}$/.test(de) || !/^\d{4}-\d{2}$/.test(ate)) return Promise.reject(new Error("pedido inválido"));
+      return rest("GET", "contabil_notas?codigo=eq." + cod + "&mes=gte." + de + "&mes=lte." + ate + "&select=mes,notas")
+        .then(function (l) { var m = {}; (l || []).forEach(function (x) { m[x.mes] = x.notas || []; }); return { meses: m }; });
     },
     "/api/contabil/exportacao": function (b) {
       var x = b && b.exportacao || {};

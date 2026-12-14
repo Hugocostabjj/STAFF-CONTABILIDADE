@@ -2111,12 +2111,12 @@
   document.addEventListener("painel:aba", function (ev) { if (ev.detail === "nfa") carregarNfa(); });
 
   // ------------------------------------------------------------ Robô contábil (extrato/cartão/notas → lançamentos da Domínio)
-  // Extrato, fatura e XML são lidos aqui no navegador e não vão para o servidor; só regras, contas, plano
-  // e o resumo (contagens) dos arquivos gerados são salvos.
+  // Lançamentos ficam salvos por empresa + conta + mês (contabil_extratos); as notas fiscais chegam sozinhas
+  // das pastas FISCAL\XML do Drive (contabil_notas, enviadas pelo computador do escritório).
   // Arquivo gerado: leiaute 19 da Domínio "Lançamentos Contábeis em Lote (Leiaute Domínio Sistemas)",
   // posicional: 01 cabeçalho · 02 lote · 03 partida · 99 finalizador (posições conferidas no XML oficial da Domínio).
-  var CT = { emp: null, regras: [], contas: [], plano: null, planoMapa: {}, linhas: [], ident: "", exportacoes: [],
-             notas: [], aba: "visao", modo: "banco" };
+  var CT = { emp: null, regras: [], contas: [], plano: null, planoMapa: {}, planoProprio: false, linhas: [], exportacoes: [],
+             notas: {}, notasExtra: [], aba: "visao", modo: "banco", mes: "", resumo: null, salvarTimer: null };
   var CB_BANCOS = [["001", "Banco do Brasil"], ["104", "Caixa"], ["237", "Bradesco"], ["341", "Itaú"], ["033", "Santander"],
     ["004", "Banco do Nordeste"], ["756", "Sicoob"], ["748", "Sicredi"], ["260", "Nubank"], ["077", "Inter"], ["336", "C6 Bank"],
     ["290", "PagBank"], ["323", "Mercado Pago"], ["380", "PicPay"], ["403", "Cora"], ["212", "Banco Original"], ["070", "BRB"],
@@ -2132,10 +2132,124 @@
   function ctInt(v) { var s = String(v == null ? "" : v).trim(); return /^\d{1,7}$/.test(s) ? parseInt(s, 10) : 0; }
   function ctTipo(l) { return l.valor >= 0 ? "E" : "S"; }
   function ctDias(a, b) { return (Date.parse(a) - Date.parse(b)) / 86400000; }
-  function ctMesBr(m) { return m.slice(5, 7) + "/" + m.slice(0, 4); }
+  function ctMesBr(m) { return m ? m.slice(5, 7) + "/" + m.slice(0, 4) : ""; }
+  function ctMesSoma(m, n) { var a = +m.slice(0, 4), b = +m.slice(5, 7) - 1 + n; a += Math.floor(b / 12); b = ((b % 12) + 12) % 12; return a + "-" + ("0" + (b + 1)).slice(-2); }
+  function ctMesAtual() { var d = new Date(); return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2); }
   function ctBancoNome(cod) { var b = CB_BANCOS.filter(function (x) { return x[0] === cod; })[0]; return b ? b[1] : (cod || ""); }
+  function ctNumConta(c) { return c.numero || (c.final ? "•••• " + c.final : ""); }
   function ctContaTitulo(c) {
-    return (c.tipo === "cartao" ? "Cartão " : "") + (c.banco && c.banco !== "000" ? ctBancoNome(c.banco) + " · " : "") + c.apelido + (c.final ? " · final " + c.final : "");
+    return (c.tipo === "cartao" ? "Cartão " : "") + (c.banco && c.banco !== "000" ? ctBancoNome(c.banco) + " · " : "") + c.apelido +
+      (c.agencia || ctNumConta(c) ? " · " + [c.agencia, ctNumConta(c)].filter(Boolean).join("/") : "");
+  }
+  function ctMascarar(h) { return String(h || "").replace(/(^|[^\d])(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{11})(?!\d)/g, "$1***"); }
+
+  // ---- empresas e início (todas as empresas com movimento)
+  function ctEmpresas() {
+    return (DADOS.empresas || []).filter(function (e) { return e.codigo; })
+      .sort(function (a, b) { return (parseInt(a.codigo, 10) || 0) - (parseInt(b.codigo, 10) || 0); });
+  }
+  function ctPreencherEmpresas() {
+    var dl = $("cb-empresas");
+    if (!dl.childNodes.length) ctEmpresas().forEach(function (e) { dl.appendChild(el("option", { value: e.codigo + " - " + (e.nome || "") })); });
+  }
+  function ctCarregarResumo() {
+    return api("/api/contabil/resumo").then(function (r) { CT.resumo = r; ctRenderInicio(); },
+      function (e) { ctMsg("Não deu para carregar o resumo das empresas: " + e.message); });
+  }
+  function ctResumoEmpresa(cod) {
+    var r = CT.resumo || { extratos: [], notas: [] }, meses = {}, contas = {}, pend = 0, nn = 0;
+    r.extratos.forEach(function (x) {
+      if (String(x.codigo) !== String(cod)) return;
+      var m = meses[x.mes] = meses[x.mes] || { n: 0, regra: 0, falta: 0, notas: 0 };
+      m.n += x.total || 0; m.regra += x.regra || 0; m.falta += x.falta || 0; pend += x.falta || 0; contas[x.conta_id] = 1;
+    });
+    r.notas.forEach(function (x) {
+      if (String(x.codigo) !== String(cod)) return;
+      var m = meses[x.mes] = meses[x.mes] || { n: 0, regra: 0, falta: 0, notas: 0 };
+      m.notas += x.qtd || 0; nn += x.qtd || 0;
+    });
+    return { meses: meses, pend: pend, notas: nn, comExtrato: Object.keys(contas).length > 0 };
+  }
+  function ctBarras(meses, alvo) {
+    var lista = Object.keys(meses).sort().slice(-6), max = 1;
+    lista.forEach(function (m) { max = Math.max(max, meses[m].n || meses[m].notas || 0); });
+    var box = el("div", { classe: "cb-barras", role: "img", "aria-label": "Movimento por mês" });
+    lista.forEach(function (m) {
+      var x = meses[m], usa = x.n || x.notas || 0, pct = x.n ? Math.round((x.n - x.falta) * 100 / x.n) : 0;
+      var tit = x.n ? x.n + " lançamentos em " + ctMesBr(m) + ", " + pct + "% com conta" + (x.notas ? " · " + x.notas + " notas" : "")
+                    : (x.notas || 0) + " notas em " + ctMesBr(m) + " (sem extrato)";
+      box.appendChild(el("div", { classe: "cb-barra" + (x.n ? "" : " cb-barra-so-notas"), title: tit }, [
+        el("span", { classe: "cb-barra-n", texto: String(usa) }),
+        el("span", { classe: "cb-barra-col" }, [ctAltura(el("span", { classe: "cb-barra-total" }, [ctAltura(el("span", { classe: "cb-barra-regra" }), x.n ? pct : 0)]),
+          Math.max(6, Math.round(usa * 100 / max)))]),
+        el("span", { classe: "cb-barra-mes", texto: ctMesBr(m) }),
+        el("span", { classe: "cb-barra-pct", texto: x.n ? pct + "%" : "notas" })
+      ]));
+    });
+    alvo.appendChild(box);
+  }
+  function ctRenderInicio() {
+    var grade = $("cb-grade"), filtro = $("cb-ini-mostrar").value, b = ctNorm($("cb-ini-busca").value), bd = digitos($("cb-ini-busca").value);
+    grade.textContent = "";
+    var n = 0, com = 0;
+    ctEmpresas().forEach(function (e) {
+      var r = ctResumoEmpresa(e.codigo), tem = Object.keys(r.meses).length > 0;
+      if (tem) com++;
+      if (filtro !== "todas" && !tem) return;
+      if (filtro === "pend" && !r.pend) return;
+      if (filtro === "notas" && r.comExtrato) return;
+      if (b && ctNorm(e.nome).indexOf(b) < 0 && !(bd && (String(e.codigo) === bd || digitos(e.cnpj).indexOf(bd) >= 0))) return;
+      if (!b && bd && String(e.codigo) !== bd && digitos(e.cnpj).indexOf(bd) < 0) return;
+      if (++n > 240) return;
+      var card = el("button", { type: "button", classe: "cb-card", "data-cbemp": String(e.codigo) });
+      card.appendChild(el("span", { classe: "cb-card-nome", texto: e.codigo + " · " + (e.nome || "") }));
+      card.appendChild(el("span", { classe: "cb-card-cnpj", texto: e.cnpj || "" }));
+      card.appendChild(el("span", { classe: "cb-card-info" }, [
+        el("strong", { texto: String(Object.keys(r.meses).length) }), " meses com movimento",
+        r.notas ? " · " + r.notas + " notas" : "", r.pend ? el("span", { classe: "cb-card-pend", texto: " · " + r.pend + " sem conta" }) : null]));
+      if (tem) ctBarras(r.meses, card); else card.appendChild(el("span", { classe: "mini", texto: "Sem movimento ainda" }));
+      card.appendChild(el("span", { classe: "cb-card-abrir", texto: "Abrir →" }));
+      grade.appendChild(card);
+    });
+    $("cb-ini-vazio").hidden = !!n;
+    $("cb-ini-info").textContent = com + " empresas com movimento" + (n > 240 ? " · mostrando 240: use a busca" : "");
+  }
+  function ctMostrarInicio() {
+    CT.emp = null; CT.linhas = [];
+    $("cb-inicio").hidden = false; $("cb-empresa-area").hidden = true; $("cb-empresa").value = "";
+    ctMsg("");
+    ctCarregarResumo();
+  }
+  function ctAcharEmpresa(txt) {
+    var t = String(txt || "").trim(), m = t.match(/^(\d+)/), lista = ctEmpresas();
+    if (m) return lista.filter(function (e) { return String(e.codigo) === m[1]; })[0] || null;
+    var n = ctNorm(t), achou = n ? lista.filter(function (e) { return ctNorm(e.nome).indexOf(n) >= 0; }) : [];
+    return achou.length === 1 ? achou[0] : null;
+  }
+  function ctAbrirEmpresa(e, aba) {
+    ctMsg("");
+    $("cb-empresa").value = e.codigo + " - " + (e.nome || "");
+    return api("/api/contabil?codigo=" + encodeURIComponent(e.codigo)).then(function (r) {
+      CT.emp = e; CT.linhas = []; CT.notas = {}; CT.notasExtra = [];
+      CT.regras = r.regras || []; CT.contas = r.contas || []; CT.exportacoes = r.exportacoes || [];
+      ctUsarPlano(r.plano || r.plano_padrao, r.plano ? r.plano_em : r.plano_padrao_em, !!r.plano);
+      $("cb-inicio").hidden = true; $("cb-empresa-area").hidden = false;
+      $("cb-emp-nome").textContent = e.codigo + " · " + (e.nome || ""); $("cb-emp-cnpj").textContent = e.cnpj ? " · CNPJ " + e.cnpj : "";
+      var ult = (CT.resumo ? CT.resumo.extratos : []).filter(function (x) { return String(x.codigo) === String(e.codigo); })
+        .map(function (x) { return x.mes; }).sort().pop();
+      CT.mes = ult || ctMesSoma(ctMesAtual(), -1);
+      $("cb-mes").value = CT.mes; $("cb-notas-mes").value = CT.mes;
+      ctRenderContasTabela(); ctRenderRegras(); ctPreencherContasRegra();
+      ctMostrarSub(aba || (CT.contas.length ? "visao" : "contas"));
+      if (!CT.contas.length) ctMsg("Esta empresa ainda não tem conta cadastrada: cadastre a conta do banco (ou cartão) e o código reduzido na Domínio.");
+      ctCarregarNotas(ctMesSoma(ctMesAtual(), -13), ctMesAtual()).then(function () { if (CT.aba === "visao") ctRenderVisao(); });
+    }).catch(function (err) { ctMsg("Não deu para abrir a empresa: " + err.message); });
+  }
+  function ctEscolherEmpresa() {
+    var e = ctAcharEmpresa($("cb-empresa").value);
+    if (!e) { if ($("cb-empresa").value.trim()) ctMsg("Não achei essa empresa. Digite o código Domínio ou escolha na lista."); return; }
+    if (CT.emp && CT.emp.codigo === e.codigo) return;
+    ctAbrirEmpresa(e);
   }
 
   // ---- sub-abas
@@ -2149,59 +2263,25 @@
     if (qual === "extrato") ctPrepararExtrato();
     if (qual === "visao") ctRenderVisao();
     if (qual === "plano") ctRenderPlano();
+    if (qual === "notas") { $("cb-notas-mes").value = CT.mes; ctCarregarNotas(ctMesSoma(CT.mes, -1), CT.mes).then(ctRenderNotas); }
   }
   function ctPrepararExtrato() {
     var cartao = CT.modo === "cartao";
-    $("cb-p1-tit").textContent = cartao ? "Cartão de crédito e fatura" : "Conta do banco e extrato";
-    $("cb-conta-rot").textContent = cartao ? "Cartão (na Domínio)" : "Conta do banco (na Domínio)";
-    $("cb-escolher-txt").textContent = cartao ? "Escolher fatura do cartão (OFX ou CSV)" : "Escolher extrato (OFX ou CSV)";
+    $("cb-p1-tit").textContent = cartao ? "Cartão de crédito" : "Extrato bancário";
+    $("cb-conta-rot").textContent = cartao ? "Cartão" : "Conta";
+    $("cb-escolher-txt").textContent = cartao ? "Importar fatura" : "Importar extrato";
     ctRenderContas();
-    if (CT.linhas.length && CT.linhasModo !== CT.modo) { CT.linhas = []; $("cb-sec-lanc").hidden = true; $("cb-arq-info").textContent = "Nenhum arquivo escolhido."; }
+    ctCarregarMes();
   }
 
-  // ---- empresas
-  function ctEmpresas() {
-    return (DADOS.empresas || []).filter(function (e) { return e.codigo; })
-      .sort(function (a, b) { return (parseInt(a.codigo, 10) || 0) - (parseInt(b.codigo, 10) || 0); });
-  }
-  function ctPreencherEmpresas() {
-    var dl = $("cb-empresas");
-    if (dl.childNodes.length) return;
-    ctEmpresas().forEach(function (e) { dl.appendChild(el("option", { value: e.codigo + " - " + (e.nome || "") })); });
-  }
-  function ctAcharEmpresa(txt) {
-    var t = String(txt || "").trim(), m = t.match(/^(\d+)/), lista = ctEmpresas();
-    if (m) return lista.filter(function (e) { return String(e.codigo) === m[1]; })[0] || null;
-    var n = ctNorm(t), achou = n ? lista.filter(function (e) { return ctNorm(e.nome).indexOf(n) >= 0; }) : [];
-    return achou.length === 1 ? achou[0] : null;
-  }
-  function ctEscolherEmpresa() {
-    var e = ctAcharEmpresa($("cb-empresa").value);
-    if (!e) { if ($("cb-empresa").value.trim()) ctMsg("Não achei essa empresa. Digite o código Domínio ou escolha na lista."); return; }
-    if (CT.emp && CT.emp.codigo === e.codigo) return;
-    ctMsg("");
-    $("cb-empresa").value = e.codigo + " - " + (e.nome || "");
-    api("/api/contabil?codigo=" + encodeURIComponent(e.codigo)).then(function (r) {
-      CT.emp = e; CT.linhas = []; CT.ident = ""; CT.notas = [];
-      CT.regras = r.regras || []; CT.contas = r.contas || []; CT.exportacoes = r.exportacoes || [];
-      ctUsarPlano(r.plano, r.plano_em);
-      $("cb-arquivos").value = ""; $("cb-sec-lanc").hidden = true;
-      $("cb-arq-info").textContent = "Nenhum arquivo escolhido.";
-      ctRenderNotas(); ctRenderContasTabela(); ctRenderRegras();
-      $("cb-sem-emp").hidden = true; $("cb-subabas").hidden = false;
-      ctMostrarSub(CT.contas.length ? "visao" : "contas");
-      if (!CT.contas.length) ctMsg("Esta empresa ainda não tem conta cadastrada: cadastre a conta do banco (ou cartão) e o código reduzido na Domínio.");
-    }).catch(function (err) { ctMsg("Não deu para abrir a empresa: " + err.message); });
-  }
-
-  // ---- contas (banco e cartão)
+  // ---- contas (agência bancária)
   function ctRenderContas(selId) {
     var s = $("cb-conta"), atual = selId || s.value;
     var lista = CT.contas.filter(function (c) { return (c.tipo || "banco") === CT.modo; });
     s.textContent = "";
     if (!lista.length) s.appendChild(el("option", { value: "", texto: CT.modo === "cartao" ? "Nenhum cartão cadastrado" : "Nenhuma conta cadastrada" }));
     lista.forEach(function (c) {
-      var o = el("option", { value: c.id, texto: ctContaTitulo(c) + " · conta " + c.conta + (CT.planoMapa[c.conta] ? " (" + CT.planoMapa[c.conta][2] + ")" : "") });
+      var o = el("option", { value: c.id, texto: ctContaTitulo(c) + " · conta " + c.conta });
       if (c.id === atual) o.selected = true;
       s.appendChild(o);
     });
@@ -2213,7 +2293,7 @@
       var nova = r.conta || c;
       CT.contas = CT.contas.filter(function (x) { return x.id !== nova.id; }).concat([nova])
         .sort(function (a, b) { return a.apelido.localeCompare(b.apelido); });
-      ctRenderContas(nova.id); ctRenderContasTabela();
+      ctRenderContas(nova.id); ctRenderContasTabela(); ctPreencherContasRegra();
       return nova;
     });
   }
@@ -2225,13 +2305,13 @@
       var tr = el("tr");
       tr.appendChild(el("td", { texto: c.tipo === "cartao" ? "Cartão de crédito" : "Conta bancária" }));
       tr.appendChild(el("td", { texto: c.banco ? ctBancoNome(c.banco) : "" }));
+      tr.appendChild(el("td", { texto: c.agencia || "" }));
+      tr.appendChild(el("td", { texto: ctNumConta(c) }));
       tr.appendChild(el("td", { texto: c.apelido }));
-      tr.appendChild(el("td", { texto: c.final ? "•••• " + c.final : "" }));
       tr.appendChild(el("td", {}, [String(c.conta), CT.planoMapa[c.conta] ? el("span", { classe: "cb-nome", texto: CT.planoMapa[c.conta][2] }) : null]));
-      tr.appendChild(el("td", { classe: "mini", texto: c.ident ? "Sim" : "Depois do 1º arquivo OFX" }));
       tr.appendChild(el("td", { classe: "cb-acoes" }, [
         el("button", { type: "button", classe: "btn btn-acao", "data-conta": c.id, "data-acao": "editar", texto: "Editar" }),
-        el("button", { type: "button", classe: "btn btn-acao", "data-conta": c.id, "data-acao": "excluir", texto: "Excluir" })
+        el("button", { type: "button", classe: "btn btn-acao", "data-conta": c.id, "data-acao": "excluir", texto: "Remover" })
       ]));
       tb.appendChild(tr);
     });
@@ -2239,14 +2319,23 @@
   }
   function ctLimparFormConta() {
     CB_EDIT_CONTA = null;
-    ["cb-fc-apelido", "cb-fc-final", "cb-fc-conta"].forEach(function (id) { $(id).value = ""; });
+    ["cb-fc-apelido", "cb-fc-agencia", "cb-fc-numero", "cb-fc-conta"].forEach(function (id) { $(id).value = ""; });
     $("cb-fc-tipo").value = "banco"; $("cb-fc-banco").value = "001";
-    $("cb-fc-salvar").textContent = "Cadastrar"; $("cb-fc-cancelar").hidden = true;
+    $("cb-fc-salvar").textContent = "Adicionar"; $("cb-fc-cancelar").hidden = true;
+  }
+  function ctPreencherContasRegra() {
+    [["cb-nr-cb", [["", "Todas as contas"]]], ["cb-regras-cb", [["*", "Todas"], ["", "Só as gerais"]]]].forEach(function (p) {
+      var s = $(p[0]), v = s.value;
+      s.textContent = "";
+      p[1].concat(CT.contas.map(function (c) { return [c.id, ctContaTitulo(c)]; })).forEach(function (o) { s.appendChild(el("option", { value: o[0], texto: o[1] })); });
+      s.value = v; if (s.selectedIndex < 0) s.selectedIndex = 0;
+    });
   }
 
-  // ---- plano de contas
-  function ctUsarPlano(contas, em) {
+  // ---- plano de contas (padrão do escritório ou próprio da empresa)
+  function ctUsarPlano(contas, em, proprio) {
     CT.plano = contas && contas.length ? contas : null;
+    CT.planoProprio = !!(proprio && CT.plano);
     CT.planoMapa = {};
     var dl = $("cb-plano-lista");
     dl.textContent = "";
@@ -2254,7 +2343,8 @@
       CT.planoMapa[c[0]] = c;
       dl.appendChild(el("option", { value: String(c[0]), label: (c[1] ? c[1] + " " : "") + c[2] }));
     });
-    $("cb-plano-info").textContent = CT.plano ? "· " + CT.plano.length + " contas" + (em ? " · carregado em " + ctDataBr(String(em).slice(0, 10)) : "") : "· não carregado";
+    $("cb-plano-info").textContent = CT.plano ? "· " + (CT.planoProprio ? "plano próprio da empresa" : "plano padrão do escritório") + " · " + CT.plano.length + " contas" +
+      (em ? " · carregado em " + ctDataBr(String(em).slice(0, 10)) : "") : "· não carregado";
   }
   function ctLerPlano(texto) {
     var contas = [], vistos = {};
@@ -2277,7 +2367,7 @@
     tb.textContent = "";
     var n = 0;
     (CT.plano || []).forEach(function (c) {
-      if (b && ctNorm(c[2]).indexOf(b) < 0 && !(bn && (String(c[0]) === bn || c[1].indexOf(bn) === 0))) return;
+      if (b && ctNorm(c[2]).indexOf(b) < 0) return;
       if (!b && bn && String(c[0]) !== bn && c[1].indexOf(bn) !== 0) return;
       if (++n > 400) return;
       var tr = el("tr");
@@ -2289,6 +2379,22 @@
     });
     $("cb-plano-vazio").hidden = !!CT.plano;
     if (n > 400) tb.appendChild(el("tr", {}, [el("td", { colspan: "4", classe: "mini", texto: "Mostrando 400 de " + n + ". Use a busca para achar a conta." })]));
+  }
+  function ctCarregarPlano(inp, codigo) {
+    var f = inp.files[0];
+    if (!f) return;
+    f.arrayBuffer().then(function (buf) {
+      var contas = ctLerPlano(ctDecodificar(buf));
+      if (contas.length < 5) throw new Error("não achei as contas no arquivo (preciso do código reduzido e do nome em cada linha)");
+      var para = codigo === "PADRAO" ? "o PLANO PADRÃO do escritório (vale para todas as empresas sem plano próprio)" : "o plano próprio da empresa " + codigo;
+      if (!confirm("Achei " + contas.length + " contas no arquivo.\nExemplo: " + contas.slice(0, 3).map(function (c) { return c[0] + " " + c[1] + " " + c[2]; }).join(" · ") +
+        "\n\nSalvar como " + para + "?")) return;
+      return api("/api/contabil/plano", { codigo: codigo, contas: contas }).then(function () {
+        if (codigo !== "PADRAO" || !CT.planoProprio) ctUsarPlano(contas, new Date().toISOString(), codigo !== "PADRAO");
+        ctRenderContasTabela(); ctRenderRegras(); ctRenderPlano(); if (CT.linhas.length) ctRenderLinhas();
+        toast("Plano de contas salvo (" + contas.length + " contas).");
+      });
+    }).catch(function (e) { ctMsg("Plano de contas: " + e.message); }).then(function () { inp.value = ""; });
   }
 
   // ---- leitura dos arquivos (extrato e fatura)
@@ -2325,7 +2431,8 @@
   function ctLerOfx(txt) {
     var campo = function (bloco, nome) { var m = bloco.match(new RegExp("<" + nome + ">([^<\\r\\n]*)", "i")); return m ? m[1].trim() : ""; };
     var conta = (txt.match(/<BANKACCTFROM>[\s\S]*?(<\/BANKACCTFROM>|<\/STMTRS>)/i) || txt.match(/<CCACCTFROM>[\s\S]*?(<\/CCACCTFROM>|<\/CCSTMTRS>)/i) || [""])[0];
-    var identTxt = (campo(conta, "BANKID") + "|" + campo(conta, "BRANCHID") + "|" + campo(conta, "ACCTID")).replace(/\s/g, "");
+    var info = { banco: campo(conta, "BANKID"), agencia: campo(conta, "BRANCHID"), numero: campo(conta, "ACCTID") };
+    var identTxt = (info.banco + "|" + info.agencia + "|" + info.numero).replace(/\s/g, "");
     var linhas = [];
     (txt.match(/<STMTTRN>[\s\S]*?(?=<\/STMTTRN>|<STMTTRN>|<\/BANKTRANLIST>)/gi) || []).forEach(function (b) {
       var v = parseFloat(campo(b, "TRNAMT").replace(",", "."));
@@ -2336,7 +2443,7 @@
       if (!data || !v || isNaN(v)) return;
       linhas.push({ data: data, hist: hist.replace(/\s+/g, " ").trim(), valor: Math.round(v * 100) / 100, fitid: campo(b, "FITID") });
     });
-    return { linhas: linhas, identTxt: identTxt.replace(/\|/g, "") ? identTxt : "" };
+    return { linhas: linhas, identTxt: identTxt.replace(/\|/g, "") ? identTxt : "", info: info };
   }
   function ctDividir(linha, sep) {
     var r = [], cur = "", q = false;
@@ -2390,7 +2497,76 @@
       if (!data || !v) return;
       linhas.push({ data: data, hist: String(hist || "").replace(/\s+/g, " ").trim(), valor: Math.round(v * 100) / 100, fitid: "" });
     });
-    return { linhas: linhas, identTxt: "" };
+    return { linhas: linhas, identTxt: "", info: null };
+  }
+  function ctContaDoOfx(info, h) {
+    if (!info) return null;
+    var ag = digitos(info.agencia).replace(/^0+/, ""), nu = digitos(info.numero).replace(/^0+/, "");
+    return CT.contas.filter(function (c) {
+      if (h && c.ident === h) return true;
+      var cn = digitos(c.numero).replace(/^0+/, "");
+      return cn && nu && (nu === cn || nu.indexOf(cn) === 0 || cn.indexOf(nu) === 0) && (!c.agencia || !ag || digitos(c.agencia).replace(/^0+/, "") === ag);
+    })[0] || null;
+  }
+
+  // ---- lançamentos salvos (por empresa + conta + mês)
+  function ctDeSalvo(x, i) {
+    return { i: i, data: x.d, hist: x.h, valor: x.v, fitid: x.f || "", conta: x.c ? String(x.c) : "", historico: x.hi ? String(x.hi) : "",
+             comp: x.co || "", origem: x.o === "manual" ? "manual" : "", regra: null, nota: null, lembrar: false, sel: false };
+  }
+  function ctParaSalvar(l) {
+    var x = { d: l.data, h: ctMascarar(l.hist), v: l.valor };
+    if (l.fitid) x.f = l.fitid;
+    if (ctInt(l.conta)) x.c = ctInt(l.conta);
+    if (ctInt(l.historico)) x.hi = ctInt(l.historico);
+    if (l.comp) x.co = l.comp;
+    if (l.origem) x.o = l.origem;
+    return x;
+  }
+  function ctChave(l) { return (l.fitid ? l.fitid + "|" : "") + l.data + "|" + Number(l.valor).toFixed(2) + "|" + (l.fitid ? "" : ctNorm(l.hist)); }
+  function ctCarregarMes() {
+    var banco = ctContaBanco();
+    CT.linhas = [];
+    $("cb-mes-txt").textContent = ctMesBr(CT.mes);
+    if (!banco || !CT.mes) { $("cb-sec-lanc").hidden = true; $("cb-sem-lanc").hidden = !banco; return Promise.resolve(); }
+    var emp = CT.emp;
+    return Promise.all([
+      api("/api/contabil/extrato?codigo=" + encodeURIComponent(emp.codigo) + "&conta=" + encodeURIComponent(banco.id) + "&mes=" + CT.mes),
+      ctCarregarNotas(ctMesSoma(CT.mes, -4), ctMesSoma(CT.mes, 1))
+    ]).then(function (r) {
+      if (CT.emp !== emp || ctContaBanco() !== banco) return;
+      CT.linhas = (r[0].linhas || []).map(ctDeSalvo);
+      CT.salvoEm = r[0].atualizado_em || "";
+      ctAplicarRegras();
+      $("cb-sec-lanc").hidden = !CT.linhas.length; $("cb-sem-lanc").hidden = !!CT.linhas.length;
+      $("cb-salvo").textContent = CT.salvoEm ? "· salvo em " + ctDataBr(CT.salvoEm.slice(0, 10)) : "";
+      if (CT.linhas.length) ctRenderLinhas();
+    }).catch(function (e) { ctMsg("Não carregou os lançamentos: " + e.message); });
+  }
+  function ctContagemLinhas(ls) {
+    var c = { total: ls.length, regra: 0, falta: 0 };
+    ls.forEach(function (l) { if (l.origem === "regra") c.regra++; if (ctProblema(l)) c.falta++; });
+    return c;
+  }
+  function ctSalvarMes(mes, linhas, banco) {
+    var c = ctContagemLinhas(linhas);
+    var x = { codigo: CT.emp.codigo, conta_id: banco.id, mes: mes, linhas: linhas.map(ctParaSalvar), total: c.total, regra: c.regra, falta: c.falta };
+    return api("/api/contabil/extrato", { extrato: x }).then(function () {
+      if (CT.resumo) {
+        CT.resumo.extratos = CT.resumo.extratos.filter(function (y) { return !(String(y.codigo) === String(x.codigo) && y.conta_id === x.conta_id && y.mes === mes); })
+          .concat(linhas.length ? [{ codigo: x.codigo, conta_id: x.conta_id, mes: mes, total: c.total, regra: c.regra, falta: c.falta }] : []);
+      }
+    });
+  }
+  function ctSalvarDepois() {
+    clearTimeout(CT.salvarTimer);
+    $("cb-salvo").textContent = "· salvando…";
+    var banco = ctContaBanco(), mes = CT.mes, linhas = CT.linhas;
+    CT.salvarTimer = setTimeout(function () {
+      if (!banco) return;
+      ctSalvarMes(mes, linhas, banco).then(function () { $("cb-salvo").textContent = "· salvo agora"; },
+        function (e) { $("cb-salvo").textContent = "· NÃO SALVOU"; ctMsg("Não salvou os lançamentos: " + e.message); });
+    }, 1200);
   }
   function ctLerArquivos(files) {
     if (!files.length || !CT.emp) return;
@@ -2404,53 +2580,91 @@
       });
     });
     Promise.all(lidos).then(function (rs) {
-      var vistos = {}, linhas = [], idents = {}, ignorados = 0, saldos = 0;
+      var idents = {}, todas = [], saldos = 0, info = null;
       rs.forEach(function (r) {
-        if (r.identTxt) idents[r.identTxt] = 1;
-        r.linhas.forEach(function (l) {
-          if (CT_SALDO.test(ctNorm(l.hist))) { saldos++; return; }
-          var k = (l.fitid ? l.fitid + "|" : "") + l.data + "|" + l.valor.toFixed(2) + "|" + (l.fitid ? "" : ctNorm(l.hist));
-          if (vistos[k]) { ignorados++; return; }
-          vistos[k] = 1;
-          linhas.push(l);
+        if (r.identTxt) { idents[r.identTxt] = 1; info = r.info; }
+        r.linhas.forEach(function (l) { if (CT_SALDO.test(ctNorm(l.hist))) saldos++; else todas.push(l); });
+      });
+      if (!todas.length) { ctMsg("Não achei lançamentos nesse arquivo. Confira se é o OFX ou uma planilha com data, histórico e valor."); return; }
+      var lista = Object.keys(idents);
+      if (lista.length > 1) { ctMsg("Os arquivos escolhidos são de contas diferentes. Importe uma conta por vez."); return; }
+      return (lista.length ? ctHash(lista[0]) : Promise.resolve("")).then(function (h) {
+        var achou = ctContaDoOfx(info, h), banco = ctContaBanco();
+        if (achou && achou !== banco) {
+          if ((achou.tipo || "banco") !== CT.modo) ctMostrarSub(achou.tipo === "cartao" ? "cartao" : "extrato");
+          $("cb-conta").value = achou.id; banco = achou;
+          toast("Conta reconhecida pelo arquivo: " + ctContaTitulo(achou) + ".");
+        }
+        if (!banco) { ctMsg("Cadastre a conta em Agência bancária antes de importar."); return; }
+        if (!achou && info && (banco.numero || banco.ident) && !confirm("Este arquivo parece ser de OUTRA conta (agência/conta do arquivo diferente de \"" + banco.apelido + "\").\n\nImportar mesmo assim nesta conta?")) return;
+        // separa por mês e junta com o que já estava salvo
+        var porMes = {};
+        todas.forEach(function (l) { (porMes[l.data.slice(0, 7)] = porMes[l.data.slice(0, 7)] || []).push(l); });
+        var meses = Object.keys(porMes).sort(), novos = 0, repetidos = 0;
+        return Promise.all(meses.map(function (m) {
+          return api("/api/contabil/extrato?codigo=" + encodeURIComponent(CT.emp.codigo) + "&conta=" + encodeURIComponent(banco.id) + "&mes=" + m)
+            .then(function (r) { return [m, (r.linhas || []).map(ctDeSalvo)]; });
+        })).then(function (atuais) {
+          var fila = Promise.resolve();
+          atuais.forEach(function (par) { fila = fila.then(function () {
+            var m = par[0], ls = par[1], vistos = {};
+            ls.forEach(function (l) { vistos[ctChave(l)] = 1; });
+            porMes[m].forEach(function (l) {
+              var k = ctChave(l);
+              if (vistos[k]) { repetidos++; return; }
+              vistos[k] = 1; novos++;
+              ls.push({ data: l.data, hist: ctMascarar(l.hist), valor: l.valor, fitid: l.fitid, conta: "", historico: "", comp: "", origem: "", regra: null, nota: null });
+            });
+            ls.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+            return ctCarregarNotas(ctMesSoma(m, -4), ctMesSoma(m, 1)).then(function () {
+              ctAplicarRegras(banco, ls, m);
+              return ctSalvarMes(m, ls, banco);
+            });
+          }); });
+          return fila;
+        }).then(function () {
+          if (h && !banco.ident) ctSalvarConta(Object.assign({}, banco, { ident: h })).catch(function () { /* sem problema */ });
+          CT.mes = meses[meses.length - 1]; $("cb-mes").value = CT.mes;
+          $("cb-arq-info").textContent = novos + " lançamentos novos em " + meses.map(ctMesBr).join(", ") +
+            (repetidos ? " · " + repetidos + " já estavam salvos" : "") + (saldos ? " · " + saldos + " linhas de saldo ignoradas" : "");
+          return ctCarregarMes();
         });
       });
-      linhas.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
-      CT.linhasModo = CT.modo;
-      CT.linhas = linhas.map(function (l, i) {
-        return { i: i, data: l.data, hist: l.hist, valor: l.valor, conta: "", historico: "", comp: "", origem: "", regra: null, nota: null, lembrar: false };
-      });
-      ctAplicarRegras();
-      var info = linhas.length + " lançamentos de " + rs.length + (rs.length > 1 ? " arquivos" : " arquivo");
-      if (ignorados) info += " · " + ignorados + " repetidos ignorados";
-      if (saldos) info += " · " + saldos + " linhas de saldo ignoradas";
-      $("cb-arq-info").textContent = info;
-      if (!linhas.length) { ctMsg("Não achei lançamentos nesse arquivo. Confira se é o OFX ou uma planilha com data, histórico e valor."); $("cb-sec-lanc").hidden = true; return; }
-      $("cb-sec-lanc").hidden = false;
-      ctRenderLinhas();
-      var lista = Object.keys(idents);
-      if (lista.length > 1) ctMsg("Atenção: os arquivos escolhidos são de contas diferentes. Gere um arquivo por conta.");
-      if (lista.length === 1) ctHash(lista[0]).then(function (h) {
-        CT.ident = h;
-        var achou = CT.contas.filter(function (c) { return c.ident && c.ident === h; })[0];
-        if (achou && (achou.tipo || "banco") === CT.modo) { $("cb-conta").value = achou.id; toast("Conta reconhecida: " + ctContaTitulo(achou) + "."); return; }
-        var sel = ctContaBanco();
-        if (sel && sel.ident && sel.ident !== h) ctMsg("Atenção: este arquivo parece ser de outra conta, não da \"" + sel.apelido + "\". Confira antes de gerar.");
-      });
-    }).catch(function (e) { ctMsg("Não consegui ler o arquivo: " + e.message); });
+    }).catch(function (e) { ctMsg("Não consegui importar: " + e.message); }).then(function () { $("cb-arquivos").value = ""; });
   }
 
-  // ---- notas fiscais (XML)
+  // ---- notas fiscais (das pastas do Drive, via site; e XML avulso)
+  function ctNotaDeResumo(n) {
+    return { tipo: n.t, numero: n.n, data: n.d, dir: n.s, doc: n.doc || "", nome: n.nome || "", valor: n.v,
+             parcelas: (n.p || []).map(function (p) { return { venc: p[0], valor: p[1] }; }), chave: n.k || "", usada: 0 };
+  }
+  function ctCarregarNotas(de, ate) {
+    if (!CT.emp) return Promise.resolve();
+    var falta = [], m = de;
+    while (m <= ate) { if (!CT.notas[m]) falta.push(m); m = ctMesSoma(m, 1); }
+    if (!falta.length) return Promise.resolve();
+    var emp = CT.emp;
+    return api("/api/contabil/notas?codigo=" + encodeURIComponent(emp.codigo) + "&de=" + falta[0] + "&ate=" + falta[falta.length - 1]).then(function (r) {
+      if (CT.emp !== emp) return;
+      falta.forEach(function (mm) { CT.notas[mm] = ((r.meses || {})[mm] || []).map(ctNotaDeResumo); });
+    }, function () { falta.forEach(function (mm) { CT.notas[mm] = CT.notas[mm] || []; }); });
+  }
+  function ctNotasJanela(mes) {
+    var r = [];
+    for (var k = -4; k <= 1; k++) r = r.concat(CT.notas[ctMesSoma(mes, k)] || []);
+    return r.concat(CT.notasExtra);
+  }
   function ctTag(raiz, caminho) {
     var n = raiz;
     caminho.split("/").forEach(function (p) { if (n) n = n.getElementsByTagNameNS("*", p)[0] || null; });
     return n ? n.textContent.trim() : "";
   }
   function ctLerNota(txt) {
+    if (/<!DOCTYPE|<!ENTITY/i.test(txt)) return null;
     var doc = new DOMParser().parseFromString(txt, "application/xml");
     if (doc.getElementsByTagName("parsererror").length) return null;
     var cnpjEmp = digitos(CT.emp.cnpj), r = null, inf;
-    var docDe = function (no, nome) { return no ? (ctTag(no, "CNPJ") || ctTag(no, "CPF")) : ""; };
+    var docDe = function (no) { return no ? (ctTag(no, "CNPJ") || ctTag(no, "CPF")) : ""; };
     if ((inf = doc.getElementsByTagNameNS("*", "infNFe")[0])) {
       var emit = inf.getElementsByTagNameNS("*", "emit")[0], dest = inf.getElementsByTagNameNS("*", "dest")[0];
       var saida = docDe(emit) === cnpjEmp, outro = saida ? dest : emit;
@@ -2475,42 +2689,29 @@
       if (docDe(pr) !== cnpjEmp && docDe(to) !== cnpjEmp) r.alheia = true;
     }
     if (!r || !r.valor || !r.data) return null;
-    if (r.doc && r.doc.length === 11) r.nome = String(r.nome || "").split(/\s+/)[0];   // pessoa física: só o primeiro nome
+    if (r.doc && r.doc.length === 11) { r.nome = String(r.nome || "").split(/\s+/)[0]; r.doc = ""; }
+    r.usada = 0;
     return r;
   }
   function ctLerXmls(files) {
     if (!CT.emp) return;
-    var xmls = Array.prototype.filter.call(files, function (f) { return /\.xml$/i.test(f.name); });
-    if (!xmls.length) { ctMsg("Nenhum arquivo XML nessa escolha."); return; }
-    if (xmls.length > 5000) { ctMsg("São " + xmls.length + " XML: escolha uma pasta menor (um mês por vez)."); return; }
-    ctMsg("");
-    $("cb-xml-info").textContent = "Lendo " + xmls.length + " XML…";
+    var xmls = Array.prototype.filter.call(files, function (f) { return /\.xml$/i.test(f.name); }).slice(0, 5000);
     Promise.all(xmls.map(function (f) { return f.text().then(ctLerNota, function () { return null; }); })).then(function (rs) {
-      var ja = {}, novas = 0, alheias = 0, ignorados = 0;
-      CT.notas.forEach(function (n) { ja[n.chave || n.tipo + n.numero + n.doc] = 1; });
-      rs.forEach(function (n) {
-        if (!n) { ignorados++; return; }
-        if (n.alheia) { alheias++; return; }
-        var k = n.chave || n.tipo + n.numero + n.doc;
-        if (ja[k]) return;
-        ja[k] = 1; CT.notas.push(n); novas++;
-      });
-      CT.notas.sort(function (a, b) { return a.data < b.data ? -1 : 1; });
-      var info = CT.notas.length + " notas carregadas (" + novas + " novas)";
-      if (ignorados) info += " · " + ignorados + " arquivos não são nota (eventos, resumos)";
-      if (alheias) info += " · " + alheias + " de outra empresa ignoradas";
-      $("cb-xml-info").textContent = info;
+      var ja = {}, novas = 0;
+      Object.keys(CT.notas).forEach(function (m) { CT.notas[m].forEach(function (n) { if (n.chave) ja[n.chave] = 1; }); });
+      CT.notasExtra.forEach(function (n) { if (n.chave) ja[n.chave] = 1; });
+      rs.forEach(function (n) { if (n && !n.alheia && !(n.chave && ja[n.chave])) { ja[n.chave] = 1; CT.notasExtra.push(n); novas++; } });
+      $("cb-xml-info").textContent = novas + " notas avulsas somadas (valem só enquanto a página estiver aberta; o normal é salvar o XML na pasta FISCAL\\XML do cliente).";
       ctRenderNotas();
-      if (CT.linhas.length) { ctAplicarRegras(); ctRenderLinhas(); }
     });
   }
-  function ctLigarNotas() {
-    var usadas = {};
-    CT.notas.forEach(function (n) { n.usada = 0; });
-    CT.linhas.forEach(function (l) {
+  function ctLigarNotas(linhas, mes) {
+    var usadas = {}, notas = ctNotasJanela(mes);
+    notas.forEach(function (n) { n.usada = 0; });
+    linhas.forEach(function (l) {
       l.nota = null;
       var dir = l.valor < 0 ? "E" : "S", v = Math.abs(l.valor), melhor = null, dist = 1e9;
-      CT.notas.forEach(function (n, ni) {
+      notas.forEach(function (n, ni) {
         if (n.dir !== dir) return;
         var alvos = n.parcelas.length ? n.parcelas.map(function (p, pi) { return { v: p.valor, d: p.venc || n.data, k: ni + "-" + pi, venc: !!p.venc }; })
                                       : [{ v: n.valor, d: n.data, k: ni + "-x", venc: false }];
@@ -2525,49 +2726,53 @@
     });
   }
   function ctRenderNotas() {
-    var tem = CT.notas.length > 0;
-    $("cb-notas-filtros").hidden = !tem; $("cb-notas-wrap").hidden = !tem; $("cb-xml-limpar").hidden = !tem;
-    if (!tem) { $("cb-xml-info").textContent = "Nenhuma nota carregada."; $("cb-notas").textContent = ""; return; }
+    var mes = $("cb-notas-mes").value || CT.mes;
+    var lista = (CT.notas[mes] || []).concat(CT.notasExtra.filter(function (n) { return n.data.slice(0, 7) === mes; }));
     var f = $("cb-notas-mostrar").value, b = ctNorm($("cb-notas-busca").value), bn = $("cb-notas-busca").value.replace(/[^\d,]/g, "");
-    var tb = $("cb-notas");
+    var tb = $("cb-notas"), n = 0;
     tb.textContent = "";
-    CT.notas.forEach(function (n) {
-      if ((f === "E" || f === "S") && n.dir !== f) return;
-      if (f === "usada" && !n.usada) return;
-      if (f === "livre" && n.usada) return;
-      if (b && ctNorm(n.nome).indexOf(b) < 0) return;
-      if (bn && !b && n.numero.indexOf(bn) < 0 && ctMoeda(n.valor).replace(/\./g, "").indexOf(bn) < 0) return;
+    lista.forEach(function (x) {
+      if ((f === "E" || f === "S") && x.dir !== f) return;
+      if (f === "usada" && !x.usada) return;
+      if (f === "livre" && x.usada) return;
+      if (b && ctNorm(x.nome).indexOf(b) < 0) return;
+      if (bn && !b && String(x.numero).indexOf(bn) < 0 && ctMoeda(x.valor).replace(/\./g, "").indexOf(bn) < 0) return;
+      if (++n > 1000) return;
       var tr = el("tr");
-      tr.appendChild(el("td", { texto: n.tipo }));
-      tr.appendChild(el("td", { texto: n.numero }));
-      tr.appendChild(el("td", { texto: ctDataBr(n.data) }));
-      tr.appendChild(el("td", { texto: n.dir === "E" ? "Entrada (compra)" : "Saída (venda)" }));
-      tr.appendChild(el("td", { texto: n.nome || "(sem nome)" }));
-      tr.appendChild(el("td", { classe: "num", texto: ctMoeda(n.valor) }));
-      tr.appendChild(el("td", { classe: "mini", texto: n.parcelas.length ? n.parcelas.map(function (p) { return ctDataBr(p.venc) + " " + ctMoeda(p.valor); }).join(" · ") : "" }));
-      tr.appendChild(el("td", {}, [n.usada ? el("span", { classe: "cb-tag cb-tag-regra", texto: n.usada + (n.usada > 1 ? " lançamentos" : " lançamento") }) : el("span", { classe: "mini", texto: CT.linhas.length ? "não achado" : "carregue o extrato" })]));
+      tr.appendChild(el("td", { texto: x.tipo }));
+      tr.appendChild(el("td", { texto: x.numero }));
+      tr.appendChild(el("td", { texto: ctDataBr(x.data) }));
+      tr.appendChild(el("td", { texto: x.dir === "E" ? "Entrada" : "Saída" }));
+      tr.appendChild(el("td", { texto: x.nome || "(sem nome)" }));
+      tr.appendChild(el("td", { classe: "num", texto: ctMoeda(x.valor) }));
+      tr.appendChild(el("td", { classe: "mini", texto: x.parcelas.map(function (p) { return ctDataBr(p.venc) + " " + ctMoeda(p.valor); }).join(" · ") }));
+      tr.appendChild(el("td", {}, [x.usada ? el("span", { classe: "cb-tag cb-tag-regra", texto: "ligada" }) : el("span", { classe: "mini", texto: "—" })]));
       tb.appendChild(tr);
     });
+    $("cb-notas-vazio").hidden = !!n;
   }
 
   // ---- regras
-  function ctRegraPara(l) {
+  function ctRegraPara(l, banco) {
     var textos = [ctNorm(l.hist)];
     if (l.nota && l.nota.nome) textos.push(ctNorm(l.nota.nome));
-    var tipo = ctTipo(l), melhor = null;
+    var tipo = ctTipo(l), melhor = null, bid = banco ? banco.id : "";
+    var nota = function (r) { return (r.conta_id ? 1000 : 0) + ctNorm(r.texto).length; };
     CT.regras.forEach(function (r) {
       if (r.tipo !== "A" && r.tipo !== tipo) return;
+      if (r.conta_id && r.conta_id !== bid) return;
       var t = ctNorm(r.texto);
       if (!t || !textos.some(function (h) { return h.indexOf(t) >= 0; })) return;
-      if (!melhor || t.length > ctNorm(melhor.texto).length) melhor = r;
+      if (!melhor || nota(r) > nota(melhor)) melhor = r;
     });
     return melhor;
   }
-  function ctAplicarRegras() {
-    ctLigarNotas();
-    CT.linhas.forEach(function (l) {
+  function ctAplicarRegras(banco, linhas, mes) {
+    banco = banco || ctContaBanco(); linhas = linhas || CT.linhas; mes = mes || CT.mes;
+    ctLigarNotas(linhas, mes);
+    linhas.forEach(function (l) {
       if (l.origem === "manual") return;
-      var r = ctRegraPara(l);
+      var r = ctRegraPara(l, banco);
       l.regra = r;
       l.origem = r ? "regra" : "";
       l.conta = r ? String(r.conta) : "";
@@ -2578,7 +2783,7 @@
     if (l.comp) return l.comp;
     if (l.regra && l.regra.complemento) return l.regra.complemento;
     if (l.nota) return (l.nota.dir === "E" ? "PAGTO " : "RECEB ") + l.nota.tipo + " " + l.nota.numero + (l.nota.nome ? " " + l.nota.nome : "");
-    return l.hist;
+    return ctMascarar(l.hist);
   }
   function ctSalvarRegra(r) {
     return api("/api/contabil/regra", { regra: r }).then(function (x) {
@@ -2594,12 +2799,11 @@
     var banco = ctContaBanco();
     if (CT.plano && !CT.planoMapa[conta]) { toast("A conta " + conta + " não está no plano de contas: a regra não foi salva."); return; }
     if (banco && conta === banco.conta) { toast("Essa é a própria conta do banco: a regra não foi salva."); return; }
-    // ligado a nota: a regra fica pelo nome do fornecedor/cliente (vale para qualquer forma de pagamento)
     var texto = (l.nota && ctNorm(l.nota.nome).length >= 4 ? ctNorm(l.nota.nome) : ctNorm(l.hist)).slice(0, 120);
     if (texto.length < 2) { toast("Esse histórico só tem números: crie a regra à mão, na aba Regras."); return; }
     var tipo = ctTipo(l);
-    var existe = CT.regras.filter(function (r) { return ctNorm(r.texto) === texto && r.tipo === tipo; })[0];
-    ctSalvarRegra({ id: existe ? existe.id : "", codigo: CT.emp.codigo, texto: texto, tipo: tipo, conta: conta,
+    var existe = CT.regras.filter(function (r) { return ctNorm(r.texto) === texto && r.tipo === tipo && !r.conta_id; })[0];
+    ctSalvarRegra({ id: existe ? existe.id : "", codigo: CT.emp.codigo, texto: texto, tipo: tipo, conta: conta, conta_id: "",
       historico: ctInt(l.historico), complemento: existe ? existe.complemento : "" })
       .then(function () { toast("Regra salva: \"" + texto + "\" → conta " + conta + "."); },
             function (e) { toast("Não salvou a regra: " + e.message); });
@@ -2615,22 +2819,20 @@
     return "";
   }
   function ctContagem() {
-    var n = CT.linhas.length, regra = 0, falta = 0, ent = 0, sai = 0;
-    CT.linhas.forEach(function (l) {
-      if (l.origem === "regra") regra++;
-      if (ctProblema(l)) falta++;
-      if (l.valor > 0) ent += l.valor; else sai -= l.valor;
-    });
-    $("cb-n-total").textContent = n; $("cb-n-regra").textContent = regra; $("cb-n-falta").textContent = falta;
+    var ent = 0, sai = 0, c = ctContagemLinhas(CT.linhas);
+    CT.linhas.forEach(function (l) { if (l.valor > 0) ent += l.valor; else sai -= l.valor; });
+    $("cb-n-total").textContent = c.total; $("cb-n-regra").textContent = c.regra; $("cb-n-falta").textContent = c.falta;
     $("cb-n-ent").textContent = ctMoeda(ent); $("cb-n-sai").textContent = ctMoeda(sai);
-    $("cb-gerar-info").textContent = falta ? falta + " lançamento(s) sem conta válida ficam de fora se gerar agora." : "Tudo classificado.";
+    $("cb-gerar-info").textContent = c.falta ? c.falta + " lançamento(s) sem conta válida ficam de fora se gerar agora." : "Tudo classificado.";
+    $("cb-excluir-sel").disabled = !CT.linhas.some(function (l) { return l.sel; });
   }
   function ctRenderLinhas() {
     var filtro = $("cb-mostrar").value, busca = ctNorm($("cb-busca").value), bv = $("cb-busca").value.replace(/[^\d,]/g, "");
     var tb = $("cb-linhas");
     tb.textContent = "";
     var mostradas = 0;
-    CT.linhas.forEach(function (l) {
+    CT.linhas.forEach(function (l, i) {
+      l.i = i;
       var prob = ctProblema(l);
       if (filtro === "falta" && !prob) return;
       if (filtro === "regra" && l.origem !== "regra") return;
@@ -2639,23 +2841,24 @@
       if (busca && ctNorm(l.hist).indexOf(busca) < 0 && !(l.nota && ctNorm(l.nota.nome).indexOf(busca) >= 0)) return;
       if (bv && !busca && ctMoeda(l.valor).replace(/\./g, "").indexOf(bv) < 0) return;
       mostradas++;
-      var tr = el("tr", { "data-i": String(l.i), classe: prob ? "cb-pendente" : "" });
-      var conta = el("input", { type: "text", inputmode: "numeric", maxlength: "7", list: "cb-plano-lista", classe: "cb-in cb-in-conta", "data-campo": "conta", "aria-label": "Conta da linha " + (l.i + 1) });
+      var tr = el("tr", { "data-i": String(i), classe: prob ? "cb-pendente" : "" });
+      var sel = el("input", { type: "checkbox", "data-campo": "sel", "aria-label": "Selecionar o lançamento " + (i + 1) });
+      sel.checked = !!l.sel;
+      var conta = el("input", { type: "text", inputmode: "numeric", maxlength: "7", list: "cb-plano-lista", classe: "cb-in cb-in-conta", "data-campo": "conta", "aria-label": "Conta da linha " + (i + 1) });
       conta.value = l.conta;
-      var hist = el("input", { type: "text", inputmode: "numeric", maxlength: "7", classe: "cb-in cb-in-hist", "data-campo": "historico", "aria-label": "Código do histórico da linha " + (l.i + 1), placeholder: $("cb-hist-padrao").value || "" });
+      var hist = el("input", { type: "text", inputmode: "numeric", maxlength: "7", classe: "cb-in cb-in-hist", "data-campo": "historico", "aria-label": "Código do histórico da linha " + (i + 1), placeholder: $("cb-hist-padrao").value || "" });
       hist.value = l.historico;
-      var comp = el("input", { type: "text", maxlength: "200", classe: "cb-in cb-in-comp", "data-campo": "comp", "aria-label": "Complemento da linha " + (l.i + 1), placeholder: ctComplemento(Object.assign({}, l, { comp: "" })) });
+      var comp = el("input", { type: "text", maxlength: "200", classe: "cb-in cb-in-comp", "data-campo": "comp", "aria-label": "Complemento da linha " + (i + 1), placeholder: ctComplemento(Object.assign({}, l, { comp: "" })) });
       comp.value = l.comp;
       var lem = el("input", { type: "checkbox", "data-campo": "lembrar", "aria-label": "Lembrar a conta desta linha nos próximos meses" });
       lem.checked = l.lembrar;
       var nota = prob === "falta" ? "falta a conta" : prob === "igual" ? "é a própria conta do banco" : prob === "plano" ? "não existe no plano" : ctNomeConta(l.conta);
-      var tags = [];
-      if (l.origem === "regra") tags.push(el("span", { classe: "cb-tag cb-tag-regra", texto: "regra", title: "Regra: " + (l.regra ? l.regra.texto : "") }));
-      if (l.origem === "manual") tags.push(el("span", { classe: "cb-tag cb-tag-manual", texto: "mudado" }));
-      if (l.nota) tags.push(el("span", { classe: "cb-tag cb-tag-nota", texto: l.nota.tipo + " " + l.nota.numero, title: (l.nota.nome || "") + " · emitida em " + ctDataBr(l.nota.data) }));
       var histCel = el("td", { classe: "cb-hist" }, [l.hist || "(sem histórico)"]);
-      tags.forEach(function (t) { histCel.appendChild(document.createTextNode(" ")); histCel.appendChild(t); });
+      if (l.origem === "regra") { histCel.appendChild(document.createTextNode(" ")); histCel.appendChild(el("span", { classe: "cb-tag cb-tag-regra", texto: "regra", title: "Regra: " + (l.regra ? l.regra.texto : "") })); }
+      if (l.origem === "manual") { histCel.appendChild(document.createTextNode(" ")); histCel.appendChild(el("span", { classe: "cb-tag cb-tag-manual", texto: "mudado" })); }
+      if (l.nota) { histCel.appendChild(document.createTextNode(" ")); histCel.appendChild(el("span", { classe: "cb-tag cb-tag-nota", texto: l.nota.tipo + " " + l.nota.numero, title: "Emitida em " + ctDataBr(l.nota.data) })); }
       if (l.nota && l.nota.nome) histCel.appendChild(el("span", { classe: "cb-nome", texto: l.nota.nome }));
+      tr.appendChild(el("td", { classe: "cb-centro" }, [sel]));
       tr.appendChild(el("td", { classe: "cb-data", texto: ctDataBr(l.data) }));
       tr.appendChild(histCel);
       tr.appendChild(el("td", { classe: "num " + (l.valor < 0 ? "cb-saida" : "cb-entrada"), texto: (l.valor < 0 ? "− " : "+ ") + ctMoeda(l.valor) }));
@@ -2666,6 +2869,7 @@
       tb.appendChild(tr);
     });
     $("cb-vazio").hidden = !!mostradas;
+    $("cb-sel-todos").checked = false;
     ctContagem();
   }
   function ctMudouLinha(ev) {
@@ -2673,25 +2877,27 @@
     if (!tr || !inp.dataset.campo) return;
     var l = CT.linhas[parseInt(tr.dataset.i, 10)], campo = inp.dataset.campo;
     if (!l) return;
+    if (campo === "sel") { l.sel = inp.checked; ctContagem(); return; }
     if (campo === "lembrar") { l.lembrar = inp.checked; if (l.lembrar) ctLembrar(l); return; }
     var v = inp.value.trim();
     if ((campo === "conta" || campo === "historico") && v && !/^\d{1,7}$/.test(v)) { toast("Use só números (código reduzido da Domínio)."); inp.value = l[campo]; return; }
     l[campo] = v;
-    if (campo === "comp") return;
-    l.origem = "manual";
-    if (campo === "conta") {
-      l.lembrar = !!v;
-      var chave = ctNorm(l.hist), tipo = ctTipo(l), nomeNota = l.nota ? ctNorm(l.nota.nome) : "";
-      CT.linhas.forEach(function (o) {
-        if (o === l || o.origem === "manual" || ctTipo(o) !== tipo) return;
-        var igual = ctNorm(o.hist) === chave || (nomeNota && o.nota && ctNorm(o.nota.nome) === nomeNota);
-        if (igual) { o.conta = v; o.historico = l.historico; o.origem = "manual"; }
-      });
+    if (campo !== "comp") {
+      l.origem = "manual";
+      if (campo === "conta") {
+        l.lembrar = !!v;
+        var chave = ctNorm(l.hist), tipo = ctTipo(l), nomeNota = l.nota ? ctNorm(l.nota.nome) : "";
+        CT.linhas.forEach(function (o) {
+          if (o === l || o.origem === "manual" || ctTipo(o) !== tipo) return;
+          var igual = ctNorm(o.hist) === chave || (nomeNota && o.nota && ctNorm(o.nota.nome) === nomeNota);
+          if (igual) { o.conta = v; o.historico = l.historico; o.origem = "manual"; }
+        });
+      }
+      if (l.lembrar) ctLembrar(l);
+      ctRenderManter();
     }
-    if (l.lembrar) ctLembrar(l);
-    ctRenderManter();
+    ctSalvarDepois();
   }
-  // redesenha a tabela sem perder o campo onde a pessoa está digitando (Tab para a próxima célula)
   function ctRenderManter() {
     setTimeout(function () {
       var a = document.activeElement, tr = a && a.closest ? a.closest("#cb-linhas tr") : null;
@@ -2735,35 +2941,25 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
   }
   function ctNomeArquivo(ext, extra) {
-    var datas = CT.linhas.map(function (l) { return l.data; }).sort();
-    var ini = (datas[0] || "").slice(0, 7), fim = (datas[datas.length - 1] || "").slice(0, 7);
     var banco = ctContaBanco();
-    return CT.emp.codigo + " - " + extra + (banco ? " " + ctAscii(banco.apelido).replace(/[^A-Z0-9 ]/g, "").trim() : "") + " - " + (ini === fim ? ini : ini + " a " + fim) + "." + ext;
-  }
-  function ctRegistrarExportacao(linhas, banco) {
-    var meses = {}, regra = 0;
-    linhas.forEach(function (l) {
-      var m = l.data.slice(0, 7), x = meses[m] = meses[m] || { n: 0, regra: 0 };
-      x.n++; if (l.origem === "regra") { x.regra++; regra++; }
-    });
-    var datas = linhas.map(function (l) { return l.data; }).sort();
-    var reg = { codigo: CT.emp.codigo, conta_id: banco.id, conta_nome: ctContaTitulo(banco).slice(0, 80), periodo_ini: datas[0], periodo_fim: datas[datas.length - 1],
-                total: linhas.length, regra: regra, meses: meses };
-    api("/api/contabil/exportacao", { exportacao: reg }).then(function (r) {
-      CT.exportacoes.unshift(r.exportacao || Object.assign({ atualizado_em: new Date().toISOString() }, reg));
-    }, function () { /* o resumo é só para a visão geral: se falhar (SQL 15 não rodado), o arquivo já foi baixado */ });
+    return CT.emp.codigo + " - " + extra + (banco ? " " + ctAscii(banco.apelido).replace(/[^A-Z0-9 ]/g, "").trim() : "") + " - " + CT.mes + "." + ext;
   }
   function ctGerar() {
     var banco = ctContaBanco();
-    if (!banco) { ctMsg("Escolha (ou cadastre) a conta desta empresa na Domínio."); $("cb-conta").focus(); return; }
+    if (!banco) { ctMsg("Escolha (ou cadastre) a conta desta empresa na Domínio."); return; }
     if (!digitos(CT.emp.cnpj)) { ctMsg("Esta empresa está sem CNPJ na lista de Clientes: corrija lá antes de gerar."); return; }
     var ok = CT.linhas.filter(function (l) { return !ctProblema(l); });
     var fora = CT.linhas.length - ok.length;
     if (!ok.length) { ctMsg("Nenhum lançamento tem conta válida ainda."); return; }
     if (fora && !confirm(fora + " lançamento(s) sem conta válida vão ficar de fora.\n\nGerar o arquivo só com os " + ok.length + " classificados?")) return;
     ctBaixar(ctNomeArquivo("txt", "LANCAMENTOS"), ctMontarTxt(ok, banco, ctInt($("cb-hist-padrao").value)), "text/plain");
-    ctRegistrarExportacao(ok, banco);
-    if (CT.ident && !banco.ident) ctSalvarConta(Object.assign({}, banco, { ident: CT.ident })).catch(function () { /* sem problema */ });
+    var regra = ok.filter(function (l) { return l.origem === "regra"; }).length, meses = {};
+    meses[CT.mes] = { n: ok.length, regra: regra };
+    var datas = ok.map(function (l) { return l.data; }).sort();
+    api("/api/contabil/exportacao", { exportacao: { codigo: CT.emp.codigo, conta_id: banco.id, conta_nome: ctContaTitulo(banco).slice(0, 80),
+      periodo_ini: datas[0], periodo_fim: datas[datas.length - 1], total: ok.length, regra: regra, meses: meses } })
+      .then(function (r) { CT.exportacoes.unshift(r.exportacao || { conta_id: banco.id, periodo_ini: datas[0], periodo_fim: datas[datas.length - 1], atualizado_em: new Date().toISOString() }); },
+            function () { /* só para a visão geral */ });
     toast("Arquivo baixado: importe na Domínio em Utilitários → Importação → Importador.");
   }
   function ctConferencia() {
@@ -2779,67 +2975,68 @@
     ctBaixar(ctNomeArquivo("csv", "CONFERENCIA"), "﻿" + linhas.join("\r\n"), "text/csv;charset=utf-8");
   }
 
-  // ---- visão geral
+  // ---- visão geral da empresa
   // altura pelo CSSOM: a página proíbe o atributo style (política de segurança)
   function ctAltura(n, pct) { n.style.height = pct + "%"; return n; }
   function ctRenderVisao() {
+    var cod = String(CT.emp.codigo), ext = (CT.resumo ? CT.resumo.extratos : []).filter(function (x) { return String(x.codigo) === cod; });
+    var nn = 0;
+    Object.keys(CT.notas).forEach(function (m) { nn += CT.notas[m].length; });
     $("cb-v-contas").textContent = CT.contas.length;
     $("cb-v-regras").textContent = CT.regras.length;
-    $("cb-v-plano").textContent = CT.plano ? CT.plano.length : 0;
+    $("cb-v-notas").textContent = nn;
     $("cb-v-arqs").textContent = CT.exportacoes.length;
     var box = $("cb-v-cards");
     box.textContent = "";
     $("cb-v-vazio").hidden = !!CT.contas.length;
     CT.contas.forEach(function (c) {
-      var exps = CT.exportacoes.filter(function (x) { return x.conta_id === c.id; });
       var meses = {};
-      exps.forEach(function (x) { Object.keys(x.meses || {}).forEach(function (m) { var a = meses[m] = meses[m] || { n: 0, regra: 0 }; a.n += x.meses[m].n || 0; a.regra += x.meses[m].regra || 0; }); });
-      var lista = Object.keys(meses).sort().slice(-6), max = 1;
-      lista.forEach(function (m) { if (meses[m].n > max) max = meses[m].n; });
-      var ult = exps.slice().sort(function (a, b) { return String(b.atualizado_em) < String(a.atualizado_em) ? -1 : 1; })[0];
+      ext.filter(function (x) { return x.conta_id === c.id; }).forEach(function (x) { meses[x.mes] = { n: x.total, regra: x.regra, falta: x.falta, notas: 0 }; });
+      var ult = CT.exportacoes.filter(function (x) { return x.conta_id === c.id; })
+        .sort(function (a, b) { return String(b.atualizado_em) < String(a.atualizado_em) ? -1 : 1; })[0];
       var card = el("section", { classe: "painel-lista cb-vcard" });
-      var topo = el("div", { classe: "cb-vtopo" }, [
+      card.appendChild(el("div", { classe: "cb-vtopo" }, [
         el("div", {}, [
           el("span", { classe: "cb-banco-sel", texto: c.banco && c.banco !== "000" ? c.banco : (c.tipo === "cartao" ? "CC" : "BCO") }),
           el("strong", { texto: " " + ctContaTitulo(c) }),
           el("span", { classe: "cb-nome", texto: "Conta " + c.conta + (CT.planoMapa[c.conta] ? " · " + CT.planoMapa[c.conta][2] : "") })
         ]),
         el("div", { classe: "cb-vult" }, ult
-          ? ["Último arquivo: " + ctDataBr(String(ult.atualizado_em).slice(0, 10)), el("br"), "Período " + ctDataBr(ult.periodo_ini) + " a " + ctDataBr(ult.periodo_fim)]
+          ? ["Último arquivo para a Domínio: " + ctDataBr(String(ult.atualizado_em).slice(0, 10)), el("br"), "Período " + ctDataBr(ult.periodo_ini) + " a " + ctDataBr(ult.periodo_fim)]
           : ["Nenhum arquivo gerado ainda"]),
-        el("button", { type: "button", classe: "btn btn-sec", "data-cbabrir": c.id, texto: c.tipo === "cartao" ? "Lançar fatura" : "Lançar extrato" })
-      ]);
-      card.appendChild(topo);
-      if (lista.length) {
-        var barras = el("div", { classe: "cb-barras", role: "img", "aria-label": "Lançamentos por mês" });
-        lista.forEach(function (m) {
-          var x = meses[m], pct = x.n ? Math.round(x.regra * 100 / x.n) : 0;
-          barras.appendChild(el("div", { classe: "cb-barra", title: x.n + " lançamentos em " + ctMesBr(m) + ", " + pct + "% pelas regras" }, [
-            el("span", { classe: "cb-barra-n", texto: String(x.n) }),
-            el("span", { classe: "cb-barra-col" }, [ctAltura(el("span", { classe: "cb-barra-total" }, [
-              ctAltura(el("span", { classe: "cb-barra-regra" }), pct)]), Math.max(6, Math.round(x.n * 100 / max)))]),
-            el("span", { classe: "cb-barra-mes", texto: ctMesBr(m) }),
-            el("span", { classe: "cb-barra-pct", texto: pct + "% regras" })
-          ]));
-        });
-        card.appendChild(barras);
-        card.appendChild(el("p", { classe: "mini cb-legenda" }, [el("span", { classe: "cb-leg cb-leg-total" }), " lançamentos enviados à Domínio  ", el("span", { classe: "cb-leg cb-leg-regra" }), " parte classificada sozinha pelas regras"]));
-      }
+        el("button", { type: "button", classe: "btn btn-sec", "data-cbabrir": c.id, texto: c.tipo === "cartao" ? "Abrir fatura" : "Abrir extrato" })
+      ]));
+      if (Object.keys(meses).length) {
+        ctBarras(meses, card);
+        card.appendChild(el("p", { classe: "mini cb-legenda" }, [el("span", { classe: "cb-leg cb-leg-total" }), " lançamentos do mês  ", el("span", { classe: "cb-leg cb-leg-regra" }), " parte que já tem conta"]));
+      } else card.appendChild(el("p", { classe: "mini", texto: "Nenhum extrato importado ainda." }));
       box.appendChild(card);
     });
+    var nm = {};
+    Object.keys(CT.notas).forEach(function (m) { if (CT.notas[m].length) nm[m] = { n: 0, regra: 0, falta: 0, notas: CT.notas[m].length }; });
+    if (Object.keys(nm).length) {
+      var cn = el("section", { classe: "painel-lista cb-vcard" }, [el("div", { classe: "cb-vtopo" }, [
+        el("div", {}, [el("span", { classe: "cb-banco-sel", texto: "NF" }), el("strong", { texto: " Notas fiscais (pastas do Drive)" })]),
+        el("button", { type: "button", classe: "btn btn-sec", "data-cbir": "notas", texto: "Ver notas" })])]);
+      ctBarras(nm, cn);
+      box.appendChild(cn);
+    }
   }
 
   // ---- tabela de regras
   var CT_EDITANDO = null;
   function ctRenderRegras() {
     var tb = $("cb-regras"), tipos = { A: "Entradas e saídas", E: "Só entradas", S: "Só saídas" };
-    var b = ctNorm($("cb-regras-busca").value), bn = $("cb-regras-busca").value.replace(/\D/g, "");
+    var b = ctNorm($("cb-regras-busca").value), bn = $("cb-regras-busca").value.replace(/\D/g, ""), fcb = $("cb-regras-cb").value;
+    var nomeConta = function (id) { var c = CT.contas.filter(function (x) { return x.id === id; })[0]; return c ? ctContaTitulo(c) : "(conta removida)"; };
     tb.textContent = "";
     CT.regras.slice().sort(function (a, b2) { return a.texto.localeCompare(b2.texto); }).forEach(function (r) {
       if (b && ctNorm(r.texto).indexOf(b) < 0) return;
       if (bn && !b && String(r.conta) !== bn) return;
+      if (fcb !== "*" && (r.conta_id || "") !== fcb) return;
       var tr = el("tr");
       tr.appendChild(el("td", { texto: r.texto }));
+      tr.appendChild(el("td", { classe: "mini", texto: r.conta_id ? nomeConta(r.conta_id) : "Todas" }));
       tr.appendChild(el("td", { texto: tipos[r.tipo] || r.tipo }));
       tr.appendChild(el("td", {}, [String(r.conta), CT.planoMapa[r.conta] ? el("span", { classe: "cb-nome", texto: CT.planoMapa[r.conta][2] }) : null]));
       tr.appendChild(el("td", { texto: r.historico ? String(r.historico) : "" }));
@@ -2857,42 +3054,60 @@
   function ctLimparFormRegra() {
     CT_EDITANDO = null;
     ["cb-nr-texto", "cb-nr-conta", "cb-nr-hist", "cb-nr-comp"].forEach(function (id) { $(id).value = ""; });
-    $("cb-nr-tipo").value = "A";
+    $("cb-nr-tipo").value = "A"; $("cb-nr-cb").value = "";
     $("cb-nr-salvar").textContent = "Adicionar regra";
     $("cb-nr-cancelar").hidden = true;
   }
-  function ctReaplicar() { if (!CT.linhas.length) return; ctAplicarRegras(); ctRenderLinhas(); }
+  function ctReaplicar() { if (!CT.linhas.length) return; ctAplicarRegras(); ctRenderLinhas(); ctSalvarDepois(); }
 
   // ---- eventos
   CB_BANCOS.forEach(function (b) { $("cb-fc-banco").appendChild(el("option", { value: b[0], texto: (b[0] !== "000" ? b[0] + " · " : "") + b[1] })); });
   $("cb-empresa").addEventListener("change", ctEscolherEmpresa);
   $("cb-empresa").addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); ctEscolherEmpresa(); } });
+  $("cb-ini-busca").addEventListener("input", ctRenderInicio);
+  $("cb-ini-mostrar").addEventListener("change", ctRenderInicio);
+  $("cb-grade").addEventListener("click", function (ev) {
+    var c = ev.target.closest("[data-cbemp]");
+    if (!c) return;
+    var e = ctEmpresas().filter(function (x) { return String(x.codigo) === c.dataset.cbemp; })[0];
+    if (e) ctAbrirEmpresa(e);
+  });
+  $("cb-voltar").addEventListener("click", ctMostrarInicio);
   $("cb-subabas").addEventListener("click", function (ev) { var b = ev.target.closest("[data-cbaba]"); if (b) ctMostrarSub(b.dataset.cbaba); });
-  $("aba-cont").addEventListener("click", function (ev) {
+  $("cb-empresa-area").addEventListener("click", function (ev) {
     var ir = ev.target.closest("[data-cbir]");
     if (ir) { ctMostrarSub(ir.dataset.cbir); if (ir.dataset.cbir === "contas") $("cb-fc-tipo").value = CT.modo; return; }
     var ab = ev.target.closest("[data-cbabrir]");
     if (ab) {
       var c = CT.contas.filter(function (x) { return x.id === ab.dataset.cbabrir; })[0];
       if (!c) return;
-      ctMostrarSub(c.tipo === "cartao" ? "cartao" : "extrato");
+      CT.modo = c.tipo === "cartao" ? "cartao" : "banco";
       $("cb-conta").value = c.id;
+      ctRenderContas(c.id);
+      ctMostrarSub(c.tipo === "cartao" ? "cartao" : "extrato");
+      $("cb-conta").value = c.id; ctCarregarMes();
     }
   });
-  $("cb-conta").addEventListener("change", function () { ctMsg(""); if (CT.linhas.length) ctRenderLinhas(); });
+  $("cb-conta").addEventListener("change", function () { ctMsg(""); ctCarregarMes(); });
+  $("cb-mes").addEventListener("change", function () { if (/^\d{4}-\d{2}$/.test(this.value)) { CT.mes = this.value; ctCarregarMes(); } });
+  $("cb-notas-mes").addEventListener("change", function () {
+    var m = this.value; if (!/^\d{4}-\d{2}$/.test(m)) return;
+    ctCarregarNotas(m, m).then(ctRenderNotas);
+  });
   $("cb-form-conta").addEventListener("submit", function (ev) {
     ev.preventDefault();
     if (!CT.emp) return;
-    var apelido = $("cb-fc-apelido").value.trim(), conta = ctInt($("cb-fc-conta").value), final = $("cb-fc-final").value.trim();
-    if (!apelido || !conta) { ctMsg("Preencha o nome da conta e o código reduzido na Domínio (só números)."); return; }
-    if (final && !/^\d{1,4}$/.test(final)) { ctMsg("No final da conta, use até 4 números (ou deixe vazio)."); return; }
-    if (CT.plano && !CT.planoMapa[conta]) { ctMsg("A conta " + conta + " não está no plano de contas desta empresa."); return; }
+    var apelido = $("cb-fc-apelido").value.trim(), conta = ctInt($("cb-fc-conta").value);
+    var agencia = $("cb-fc-agencia").value.trim(), numero = $("cb-fc-numero").value.trim();
+    if (!apelido || !conta) { ctMsg("Preencha o nome e o código reduzido na Domínio (só números)."); return; }
+    if (!/^[0-9Xx-]{0,10}$/.test(agencia) || !/^[0-9Xx-]{0,20}$/.test(numero)) { ctMsg("Na agência e na conta use só números (e o hífen do dígito)."); return; }
+    if (CT.plano && !CT.planoMapa[conta]) { ctMsg("A conta " + conta + " não está no plano de contas."); return; }
     var antes = CB_EDIT_CONTA ? CT.contas.filter(function (x) { return x.id === CB_EDIT_CONTA; })[0] : null;
     ctSalvarConta({ id: CB_EDIT_CONTA || "", codigo: CT.emp.codigo, tipo: $("cb-fc-tipo").value, banco: $("cb-fc-banco").value,
-      apelido: apelido, final: final, conta: conta, ident: antes ? antes.ident || "" : "" }).then(function () {
-      ctMsg(""); ctLimparFormConta(); toast("Conta salva."); ctRenderVisao();
+      apelido: apelido, agencia: agencia, numero: numero, final: "", conta: conta, ident: antes ? antes.ident || "" : "" }).then(function () {
+      ctMsg(""); ctLimparFormConta(); toast("Conta salva.");
     }, function (e) {
-      ctMsg(/tipo|banco|final|column/i.test(e.message) ? "Falta rodar o SQL 15 (robô contábil v2) no Supabase." : "Não salvou a conta: " + e.message);
+      ctMsg(/agencia|numero|column/i.test(e.message) ? "Falta rodar o SQL 16 (robô contábil v3) no Supabase." : "Não salvou a conta: " + e.message);
     });
   });
   $("cb-fc-cancelar").addEventListener("click", ctLimparFormConta);
@@ -2904,23 +3119,33 @@
     if (b.dataset.acao === "editar") {
       CB_EDIT_CONTA = c.id;
       $("cb-fc-tipo").value = c.tipo || "banco"; $("cb-fc-banco").value = c.banco || "000"; $("cb-fc-apelido").value = c.apelido;
-      $("cb-fc-final").value = c.final || ""; $("cb-fc-conta").value = c.conta;
+      $("cb-fc-agencia").value = c.agencia || ""; $("cb-fc-numero").value = c.numero || ""; $("cb-fc-conta").value = c.conta;
       $("cb-fc-salvar").textContent = "Salvar"; $("cb-fc-cancelar").hidden = false; $("cb-fc-apelido").focus();
       return;
     }
-    if (!confirm("Excluir a conta \"" + ctContaTitulo(c) + "\"?\n\nAs regras e o histórico de arquivos continuam.")) return;
+    if (!confirm("Remover a conta \"" + ctContaTitulo(c) + "\" desta empresa?\n\nOs lançamentos já salvos dela e as regras continuam guardados.")) return;
     api("/api/contabil/conta/excluir", { id: c.id }).then(function () {
       CT.contas = CT.contas.filter(function (x) { return x.id !== c.id; });
-      ctRenderContas(); ctRenderContasTabela(); toast("Conta excluída.");
-    }, function (e) { ctMsg("Não excluiu: " + e.message); });
+      ctRenderContas(); ctRenderContasTabela(); ctPreencherContasRegra(); toast("Conta removida.");
+    }, function (e) { ctMsg("Não removeu: " + e.message); });
   });
   $("cb-arquivos").addEventListener("change", function () { ctLerArquivos(this.files); });
   $("cb-xml").addEventListener("change", function () { ctLerXmls(this.files); this.value = ""; });
-  $("cb-xml-pasta").addEventListener("change", function () { ctLerXmls(this.files); this.value = ""; });
-  $("cb-xml-limpar").addEventListener("click", function () { CT.notas = []; ctRenderNotas(); ctReaplicar(); });
   $("cb-notas-mostrar").addEventListener("change", ctRenderNotas);
   $("cb-notas-busca").addEventListener("input", ctRenderNotas);
   $("cb-linhas").addEventListener("change", ctMudouLinha);
+  $("cb-sel-todos").addEventListener("change", function () {
+    var on = this.checked;
+    Array.prototype.forEach.call(document.querySelectorAll('#cb-linhas [data-campo="sel"]'), function (c) { c.checked = on; CT.linhas[parseInt(c.closest("tr").dataset.i, 10)].sel = on; });
+    ctContagem();
+  });
+  $("cb-excluir-sel").addEventListener("click", function () {
+    var n = CT.linhas.filter(function (l) { return l.sel; }).length;
+    if (!n || !confirm("Excluir " + n + " lançamento(s) selecionado(s) deste mês?\n\nPara voltar, é só importar o extrato de novo.")) return;
+    CT.linhas = CT.linhas.filter(function (l) { return !l.sel; });
+    ctRenderLinhas(); ctSalvarDepois();
+    $("cb-sec-lanc").hidden = !CT.linhas.length; $("cb-sem-lanc").hidden = !!CT.linhas.length;
+  });
   $("cb-mostrar").addEventListener("change", ctRenderLinhas);
   $("cb-busca").addEventListener("input", ctRenderLinhas);
   $("cb-hist-padrao").addEventListener("change", ctRenderLinhas);
@@ -2929,32 +3154,20 @@
   $("cb-conferencia").addEventListener("click", ctConferencia);
   $("cb-plano-busca").addEventListener("input", ctRenderPlano);
   $("cb-regras-busca").addEventListener("input", ctRenderRegras);
-  $("cb-plano-arq").addEventListener("change", function () {
-    var f = this.files[0], inp = this;
-    if (!f || !CT.emp) return;
-    f.arrayBuffer().then(function (buf) {
-      var contas = ctLerPlano(ctDecodificar(buf));
-      if (contas.length < 5) throw new Error("não achei as contas no arquivo (preciso do código reduzido e do nome em cada linha)");
-      if (!confirm("Achei " + contas.length + " contas no arquivo.\nExemplo: " + contas.slice(0, 3).map(function (c) { return c[0] + " " + c[1] + " " + c[2]; }).join(" · ") +
-        "\n\nSalvar como o plano de contas da empresa " + CT.emp.codigo + "?")) return;
-      return api("/api/contabil/plano", { codigo: CT.emp.codigo, contas: contas }).then(function () {
-        ctUsarPlano(contas, new Date().toISOString());
-        ctRenderContas(); ctRenderContasTabela(); ctRenderRegras(); ctRenderPlano(); if (CT.linhas.length) ctRenderLinhas();
-        toast("Plano de contas salvo (" + contas.length + " contas).");
-      });
-    }).catch(function (e) { ctMsg("Plano de contas: " + e.message); }).then(function () { inp.value = ""; });
-  });
+  $("cb-regras-cb").addEventListener("change", ctRenderRegras);
+  $("cb-plano-arq").addEventListener("change", function () { if (CT.emp) ctCarregarPlano(this, CT.emp.codigo); });
+  $("cb-plano-padrao-arq").addEventListener("change", function () { ctCarregarPlano(this, "PADRAO"); });
   $("cb-form-regra").addEventListener("submit", function (ev) {
     ev.preventDefault();
     if (!CT.emp) return;
-    var texto = ctNorm($("cb-nr-texto").value), conta = ctInt($("cb-nr-conta").value);
-    if (texto.length < 2 || !conta) { ctMsg("Na regra, preencha o texto (sem números) e a conta (código reduzido)."); return; }
-    if (CT.plano && !CT.planoMapa[conta]) { ctMsg("A conta " + conta + " não está no plano de contas desta empresa."); return; }
-    var dup = CT.regras.filter(function (r) { return r.id !== (CT_EDITANDO || "") && ctNorm(r.texto) === texto && r.tipo === $("cb-nr-tipo").value; })[0];
-    ctSalvarRegra({ id: CT_EDITANDO || (dup ? dup.id : ""), codigo: CT.emp.codigo, texto: texto, tipo: $("cb-nr-tipo").value, conta: conta,
+    var texto = ctNorm($("cb-nr-texto").value), conta = ctInt($("cb-nr-conta").value), cb = $("cb-nr-cb").value, tipo = $("cb-nr-tipo").value;
+    if (texto.length < 2 || !conta) { ctMsg("Na regra, preencha o texto (sem números) e a contrapartida (código reduzido)."); return; }
+    if (CT.plano && !CT.planoMapa[conta]) { ctMsg("A conta " + conta + " não está no plano de contas."); return; }
+    var dup = CT.regras.filter(function (r) { return r.id !== (CT_EDITANDO || "") && ctNorm(r.texto) === texto && r.tipo === tipo && (r.conta_id || "") === cb; })[0];
+    ctSalvarRegra({ id: CT_EDITANDO || (dup ? dup.id : ""), codigo: CT.emp.codigo, texto: texto, tipo: tipo, conta: conta, conta_id: cb,
       historico: ctInt($("cb-nr-hist").value), complemento: $("cb-nr-comp").value.trim() }).then(function () {
       ctMsg(""); ctLimparFormRegra(); ctReaplicar(); toast("Regra salva.");
-    }, function (e) { ctMsg("Não salvou a regra: " + e.message); });
+    }, function (e) { ctMsg(/conta_id|column/i.test(e.message) ? "Falta rodar o SQL 16 (robô contábil v3) no Supabase." : "Não salvou a regra: " + e.message); });
   });
   $("cb-nr-cancelar").addEventListener("click", ctLimparFormRegra);
   $("cb-regras").addEventListener("click", function (ev) {
@@ -2964,7 +3177,7 @@
     if (!r) return;
     if (b.dataset.acao === "editar") {
       CT_EDITANDO = r.id;
-      $("cb-nr-texto").value = r.texto; $("cb-nr-tipo").value = r.tipo; $("cb-nr-conta").value = r.conta;
+      $("cb-nr-texto").value = r.texto; $("cb-nr-tipo").value = r.tipo; $("cb-nr-conta").value = r.conta; $("cb-nr-cb").value = r.conta_id || "";
       $("cb-nr-hist").value = r.historico || ""; $("cb-nr-comp").value = r.complemento || "";
       $("cb-nr-salvar").textContent = "Salvar regra"; $("cb-nr-cancelar").hidden = false;
       $("cb-nr-texto").focus();
@@ -2978,8 +3191,9 @@
   });
   document.addEventListener("painel:aba", function (ev) {
     if (ev.detail !== "cont") return;
-    if (DADOS.empresas) ctPreencherEmpresas();
-    else carregar().then(ctPreencherEmpresas, function () { /* erro já aparece no topo */ });
+    var ir = function () { ctPreencherEmpresas(); if (!CT.emp) ctCarregarResumo(); };
+    if (DADOS.empresas) ir();
+    else carregar().then(ir, function () { /* erro já aparece no topo */ });
   });
 
 
