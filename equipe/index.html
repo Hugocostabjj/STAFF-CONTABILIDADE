@@ -10,8 +10,8 @@
 <meta name="supabase-key" content="sb_publishable_sQOzzt2lNsfQQA7LEy87hA_OQkEqpOj">
 <meta name="color-scheme" content="light dark">
 <title>Área da equipe · Staff</title>
-<link rel="stylesheet" href="painel.css?v=89261f3516">
-<link rel="stylesheet" href="online.css?v=89261f3516">
+<link rel="stylesheet" href="painel.css?v=1fa6253d08">
+<link rel="stylesheet" href="online.css?v=1fa6253d08">
 <link rel="icon" href="../assets/img/favicon_staff-2-58x58.png">
 </head>
 <body class="sem-login">
@@ -832,32 +832,80 @@
 
     <!-- ===== Regras ===== -->
     <div class="cb-painel" data-cbpainel="regras" hidden>
-      <section class="painel-lista cb-passo">
-        <h3>Regras desta empresa <span class="mini" id="cb-regras-n"></span></h3>
-        <p class="mini">Quando o histórico do extrato (ou o nome do fornecedor/cliente da nota ligada) <strong>contém</strong> o texto da regra,
-          o robô usa a contrapartida da regra. A regra vale para todas as contas da empresa ou só para uma conta bancária.
-          Se mais de uma servir, vale a da conta específica e, depois, a de texto mais comprido. Números são ignorados.</p>
-        <form class="cb-form" id="cb-form-regra" novalidate>
-          <label class="campo cb-largo"><span>Histórico ou nome contém</span><input type="text" id="cb-nr-texto" maxlength="120" placeholder="ex.: TARIFA PACOTE"></label>
-          <label class="campo"><span>Conta bancária</span><select id="cb-nr-cb"><option value="">Todas as contas</option></select></label>
-          <label class="campo"><span>Vale para</span><select id="cb-nr-tipo"><option value="A">Entradas e saídas</option><option value="E">Só entradas</option><option value="S">Só saídas</option></select></label>
-          <label class="campo"><span>Contrapartida</span><input type="text" id="cb-nr-conta" inputmode="numeric" maxlength="7" list="cb-plano-lista"></label>
-          <label class="campo"><span>Cód. hist.</span><input type="text" id="cb-nr-hist" inputmode="numeric" maxlength="7"></label>
-          <label class="campo cb-largo"><span>Complemento fixo (opcional)</span><input type="text" id="cb-nr-comp" maxlength="200" placeholder="vazio = usa o histórico"></label>
-          <button type="submit" class="btn btn-laranja" id="cb-nr-salvar">Adicionar regra</button>
-          <button type="button" class="btn btn-sec" id="cb-nr-cancelar" hidden>Cancelar</button>
-        </form>
-        <div class="filtros">
-          <label class="campo campo-busca"><span>Buscar</span><input type="search" id="cb-regras-busca" placeholder="texto ou conta"></label>
-          <label class="campo"><span>Conta bancária</span><select id="cb-regras-cb"><option value="*">Todas</option><option value="">Só as gerais</option></select></label>
+      <section class="painel-lista cb-passo cb-rg">
+        <div class="cb-rg-topo">
+          <div>
+            <h3>Regras desta empresa</h3>
+            <p class="cb-rg-sub" id="cb-regras-n"></p>
+          </div>
+          <button type="button" class="btn btn-laranja" id="cb-rg-nova">+ Nova regra</button>
         </div>
-        <div class="tabela-wrap">
-          <table class="tabela">
-            <thead><tr><th scope="col">Contém</th><th scope="col">Conta bancária</th><th scope="col">Vale para</th><th scope="col">Contrapartida</th><th scope="col">Hist.</th><th scope="col">Complemento</th><th scope="col">Por</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+        <details class="cb-rg-ajuda">
+          <summary>Como as regras funcionam</summary>
+          <p>Quando o histórico do extrato (ou o nome do fornecedor/cliente da nota ligada) <strong>contém</strong> o texto da regra,
+            o robô usa a contrapartida da regra. A regra vale para todas as contas da empresa ou só para uma conta bancária.
+            Se mais de uma servir, vale a da conta específica e, depois, a de texto mais comprido. Números são ignorados.</p>
+        </details>
+
+        <form class="cb-rg-form" id="cb-form-regra" novalidate hidden>
+          <div class="cb-rg-form-topo">
+            <strong id="cb-rg-form-titulo">Nova regra</strong>
+            <button type="button" class="cb-rg-fechar" id="cb-nr-fechar" aria-label="Fechar">×</button>
+          </div>
+          <div class="cb-rg-form-campos">
+            <label class="campo cb-rg-f-texto"><span>Histórico ou nome contém</span><input type="text" id="cb-nr-texto" maxlength="120" placeholder="ex.: TARIFA PACOTE"></label>
+            <label class="campo"><span>Vale para</span><select id="cb-nr-tipo"><option value="A">Entradas e saídas</option><option value="E">Só entradas</option><option value="S">Só saídas</option></select></label>
+            <label class="campo"><span>Contrapartida (cód. reduzido)</span><input type="text" id="cb-nr-conta" inputmode="numeric" maxlength="7" list="cb-plano-lista"></label>
+            <label class="campo"><span>Conta bancária</span><select id="cb-nr-cb"><option value="">Todas as contas</option></select></label>
+            <label class="campo"><span>Cód. histórico</span><input type="text" id="cb-nr-hist" inputmode="numeric" maxlength="7"></label>
+            <label class="campo cb-rg-f-comp"><span>Complemento fixo (opcional)</span><input type="text" id="cb-nr-comp" maxlength="200" placeholder="vazio = usa o histórico do extrato"></label>
+          </div>
+          <p class="cb-rg-nome-conta" id="cb-nr-nome-conta" aria-live="polite"></p>
+          <div class="cb-rg-form-botoes">
+            <button type="button" class="btn btn-sec" id="cb-nr-cancelar">Cancelar</button>
+            <button type="submit" class="btn btn-laranja" id="cb-nr-salvar">Adicionar regra</button>
+          </div>
+        </form>
+
+        <div class="cb-rg-filtros" role="search">
+          <label class="campo cb-rg-busca"><span>Buscar</span><input type="search" id="cb-regras-busca" placeholder="texto da regra ou complemento"></label>
+          <label class="campo"><span>Contrapartida</span><input type="search" id="cb-rg-f-conta" placeholder="código ou nome da conta"></label>
+          <label class="campo"><span>Vale para</span><select id="cb-rg-f-tipo"><option value="">Todas</option><option value="E">Entradas</option><option value="S">Saídas</option><option value="A">Entradas e saídas</option></select></label>
+          <label class="campo"><span>Conta bancária</span><select id="cb-regras-cb"><option value="*">Todas</option><option value="">Só as gerais</option></select></label>
+          <button type="button" class="btn btn-sec cb-rg-limpar" id="cb-rg-limpar">Limpar filtros</button>
+        </div>
+
+        <div class="cb-rg-lote" id="cb-rg-lote" hidden>
+          <span id="cb-rg-lote-n"></span>
+          <button type="button" class="btn btn-sec" id="cb-rg-desmarcar">Desmarcar</button>
+          <button type="button" class="btn cb-rg-btn-perigo" id="cb-rg-excluir-sel">Excluir selecionadas</button>
+        </div>
+
+        <div class="cb-rg-wrap">
+          <table class="cb-rg-tabela">
+            <thead>
+              <tr>
+                <th scope="col" class="cb-rg-col-sel"><input type="checkbox" id="cb-rg-sel-todos" aria-label="Marcar todas desta página"></th>
+                <th scope="col" aria-sort="ascending"><button type="button" class="cb-rg-ord" data-ord="texto">Contém</button></th>
+                <th scope="col"><button type="button" class="cb-rg-ord" data-ord="tipo">Vale para</button></th>
+                <th scope="col"><button type="button" class="cb-rg-ord" data-ord="conta">Contrapartida</button></th>
+                <th scope="col"><button type="button" class="cb-rg-ord" data-ord="banco">Conta bancária</button></th>
+                <th scope="col" class="cb-rg-col-acoes"><span class="sr-only">Ações</span></th>
+              </tr>
+            </thead>
             <tbody id="cb-regras"></tbody>
           </table>
         </div>
+        <p class="cb-rg-nada" id="cb-rg-nada" hidden>Nenhuma regra com esses filtros.</p>
         <p class="mini" id="cb-regras-vazio" hidden>Ainda não há regras. Elas aparecem aqui conforme a equipe classifica os extratos.</p>
+
+        <div class="cb-rg-rodape" id="cb-rg-rodape">
+          <span id="cb-rg-mostrando"></span>
+          <label class="cb-rg-porpag">Por página
+            <select id="cb-rg-porpag"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option><option value="100000">Todas</option></select>
+          </label>
+          <nav class="cb-rg-pag" id="cb-rg-pag" aria-label="Páginas das regras"></nav>
+        </div>
       </section>
     </div>
 
@@ -1331,7 +1379,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-<script src="online.js?v=89261f3516"></script>
-<script src="painel.js?v=89261f3516"></script>
+<script src="online.js?v=1fa6253d08"></script>
+<script src="painel.js?v=1fa6253d08"></script>
 </body>
 </html>
