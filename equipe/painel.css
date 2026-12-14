@@ -703,3 +703,54 @@ dialog.dlg-ficha { width: min(760px, calc(100vw - 2rem)); }
 }
 .topo .usuario .btn:hover { background: rgba(255, 255, 255, .1); border-color: #fff; }
 @media (max-width: 420px) { .topo-direita { gap: .4rem; } .topo .usuario .btn { padding: .4rem .6rem; } }
+
+/* ---------------------------------------------------------- Robô contábil (extrato → Domínio) */
+.cb-passo h3 { display: flex; align-items: center; gap: .55rem; margin: 0 0 .8rem; }
+.cb-num { display: inline-grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 50%;
+  background: var(--laranja); color: #fff; font-size: .9rem; font-weight: 700; flex: none; }
+.cb-filtros { align-items: flex-end; }
+.cb-emp { min-width: min(26rem, 100%); flex: 1; }
+.cb-nova-conta, .cb-nova-regra { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-end; margin: .9rem 0;
+  padding: .9rem; border: 1px dashed var(--linha); border-radius: var(--raio); }
+.cb-nova-regra .campo:first-child { flex: 1; min-width: 14rem; }
+.cb-nova-regra .campo:nth-child(5) { flex: 1; min-width: 12rem; }
+.cb-arquivo { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; }
+.cb-escolher { position: relative; cursor: pointer; }
+.cb-escolher input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.cb-escolher:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+.cb-escolher:focus-within { outline: 3px solid var(--foco); outline-offset: 2px; }
+.cb-ajuda { margin-top: .9rem; color: var(--texto-2); }
+.cb-ajuda summary { cursor: pointer; font-weight: 600; color: var(--azul); }
+.cb-ajuda li { margin: .25rem 0; }
+.cb-ind { margin: 0 0 1rem; }
+.cb-ind .ind-alerta .ind-n { color: var(--urgente); }
+.cb-valor { font-size: 1.15rem; }
+.cb-tabela td { vertical-align: top; }
+.cb-tabela .cb-data { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cb-tabela .cb-hist { min-width: 16rem; max-width: 28rem; }
+.cb-tabela .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cb-entrada { color: var(--ok); }
+.cb-saida { color: var(--vencido); }
+.cb-in { width: 100%; min-width: 0; padding: .4rem .5rem; border: 1px solid var(--linha); border-radius: 8px;
+  background: var(--superficie); color: var(--texto); font: inherit; }
+.cb-in:focus { outline: 3px solid var(--foco); outline-offset: 1px; border-color: var(--azul); }
+.cb-in-conta { width: 6.5rem; }
+.cb-in-hist { width: 4.5rem; }
+.cb-in-comp { min-width: 12rem; }
+.cb-nome { display: block; font-size: .78rem; color: var(--texto-2); margin-top: .2rem; max-width: 14rem; }
+.cb-nome.cb-erro { color: var(--urgente); font-weight: 600; }
+.cb-pendente { background: var(--urgente-bg); }
+.cb-pendente .cb-in-conta { border-color: var(--urgente); }
+.cb-centro { text-align: center; }
+.cb-tag { display: inline-block; font-size: .7rem; font-weight: 700; padding: .05rem .45rem; border-radius: 999px;
+  text-transform: uppercase; letter-spacing: .03em; vertical-align: middle; }
+.cb-tag-regra { background: var(--ok-bg); color: var(--ok); }
+.cb-tag-manual { background: var(--neutro-bg); color: var(--neutro); }
+.cb-gerar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-top: 1rem; }
+.cb-acoes { white-space: nowrap; }
+@media (max-width: 700px) {
+  .cb-tabela .cb-hist { min-width: 12rem; }
+  .cb-in-comp { min-width: 9rem; }
+}
+.cb-ind { grid-template-columns: repeat(5, 1fr); }
+@media (max-width: 900px) { .cb-ind { grid-template-columns: repeat(2, 1fr); } }

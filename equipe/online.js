@@ -544,6 +544,43 @@
         return n;
       });
     },
+    // ---- Robô contábil (SQL 14): regras, contas de banco e plano de contas por empresa
+    "/api/contabil": function (_b, q) {
+      var cod = String(q.get("codigo") || "").replace(/[^0-9A-Za-z]/g, "").slice(0, 10);
+      if (!cod) return Promise.reject(new Error("escolha a empresa"));
+      var semTabela = function (e) {
+        if (/contabil_|PGRST205|42P01|does not exist|404/i.test(e.message || "")) throw new Error("falta rodar o SQL 14 (robô contábil) no Supabase");
+        throw e;
+      };
+      return Promise.all([
+        rest("GET", "contabil_regras?codigo=eq." + cod + "&select=id,codigo,texto,tipo,conta,historico,complemento,criado_por,atualizado_em&order=texto"),
+        rest("GET", "contabil_contas?codigo=eq." + cod + "&select=id,codigo,apelido,conta,ident&order=apelido"),
+        rest("GET", "contabil_planos?codigo=eq." + cod + "&select=contas,atualizado_em")
+      ]).then(function (r) {
+        var p = r[2] && r[2][0];
+        return { regras: r[0] || [], contas: r[1] || [], plano: p ? p.contas : null, plano_em: p ? p.atualizado_em : "" };
+      }, semTabela);
+    },
+    "/api/contabil/regra": function (b) {
+      var x = b && b.regra || {}, linha = { codigo: x.codigo, texto: x.texto, tipo: x.tipo, conta: x.conta, historico: x.historico || 0, complemento: x.complemento || "" };
+      if (x.id) return rest("PATCH", "contabil_regras?id=eq." + encodeURIComponent(x.id), linha, "return=representation").then(function (l) { return { ok: true, regra: l && l[0] }; });
+      return rest("POST", "contabil_regras", linha, "return=representation").then(function (l) { return { ok: true, regra: l && l[0] }; });
+    },
+    "/api/contabil/regra/excluir": function (b) {
+      return rest("DELETE", "contabil_regras?id=eq." + encodeURIComponent(String(b && b.id || "")), null, "return=minimal").then(function () { return { ok: true }; });
+    },
+    "/api/contabil/conta": function (b) {
+      var x = b && b.conta || {}, linha = { codigo: x.codigo, apelido: x.apelido, conta: x.conta, ident: x.ident || "" };
+      if (x.id) return rest("PATCH", "contabil_contas?id=eq." + encodeURIComponent(x.id), linha, "return=representation").then(function (l) { return { ok: true, conta: l && l[0] }; });
+      return rest("POST", "contabil_contas", linha, "return=representation").then(function (l) { return { ok: true, conta: l && l[0] }; });
+    },
+    "/api/contabil/conta/excluir": function (b) {
+      return rest("DELETE", "contabil_contas?id=eq." + encodeURIComponent(String(b && b.id || "")), null, "return=minimal").then(function () { return { ok: true }; });
+    },
+    "/api/contabil/plano": function (b) {
+      return rest("POST", "contabil_planos?on_conflict=codigo", { codigo: b.codigo, contas: b.contas || [] }, "resolution=merge-duplicates,return=minimal")
+        .then(function () { return { ok: true }; });
+    },
     "/api/nfse/notas": function (_b, q) {
       var comp = String(q.get("comp") || ""), cnpj = String(q.get("cnpj") || "").replace(/\D/g, "");
       if (!/^\d{4}-\d{2}$/.test(comp) || cnpj.length !== 14) return Promise.reject(new Error("empresa ou competência inválida"));
