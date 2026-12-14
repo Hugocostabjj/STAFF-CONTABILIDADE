@@ -553,7 +553,7 @@
         throw e;
       };
       return Promise.all([
-        rest("GET", "contabil_regras?codigo=eq." + cod + "&select=id,codigo,texto,tipo,conta,historico,complemento,criado_por,atualizado_em&order=texto"),
+        rest("GET", "contabil_regras?codigo=eq." + cod + "&select=id,codigo,texto,tipo,conta,conta_id,historico,complemento,criado_por,atualizado_em&order=texto"),
         rest("GET", "contabil_contas?codigo=eq." + cod + "&select=*&order=apelido"),
         rest("GET", "contabil_planos?codigo=in.(" + cod + ",PADRAO)&select=codigo,contas,atualizado_em"),
         // SQL 15 (histórico de arquivos): se ainda não rodou, a tela funciona sem a visão por mês
