@@ -100,8 +100,9 @@
   }
 
   // ------------------------------------------------------------ telas de acesso
-  var TELAS = ["login", "sem-acesso", "carregando"];
-  var EMAILS_OK = ["atendimento", "fiscal", "contabil", "pessoal"].map(function (n) { return n + "@staffassessoria.com"; });
+  var TELAS = ["login", "trocar", "sem-acesso", "carregando"];
+  var ATENDIMENTO = "atendimento@staffassessoria.com";
+  function emailOk(e) { return /^[a-z0-9._%+-]+@staffassessoria\.com$/.test(String(e || "").toLowerCase()); }
   var GOOGLE_LIGADO = false;   // mudar para true depois de ligar o Google no Supabase (aí o botão aparece)
   function mostrarTela(qual) {
     document.body.classList.toggle("sem-login", qual !== "app");
@@ -123,9 +124,14 @@
 
   function entrarNoPainel() {
     mostrarTela("carregando");
-    return rest("POST", "rpc/meu_papel", {}).then(function (papel) {
+    // senha provisória (convite ou "gerar nova senha"): primeiro a pessoa cria a senha dela
+    return token().then(function (t) { return chamar("/auth/v1/user", { token: t }); }).then(function (u) {
+      if (u && u.user_metadata && u.user_metadata.trocar_senha === true) { mostrarTela("trocar"); return "trocar"; }
+      return rest("POST", "rpc/meu_papel", {});
+    }).then(function (papel) {
+      if (papel === "trocar") return;
       PAPEL = papel || null;
-      if (!PAPEL || PAPEL === "robo" || EMAILS_OK.indexOf(String(SESSAO.email || "").toLowerCase()) < 0) {
+      if (!PAPEL || PAPEL === "robo" || !emailOk(SESSAO.email)) {
         $("sem-acesso-email").textContent = SESSAO.email;
         mostrarTela("sem-acesso");
         return;
@@ -164,7 +170,7 @@
     var f = this, email = $("login-email").value.trim().toLowerCase();
     if ($("passo-senha").hidden) {
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { erroLogin("Digite um e-mail válido."); return; }
-      if (EMAILS_OK.indexOf(email) < 0) { erroLogin("Este e-mail não tem acesso à área da equipe."); return; }
+      if (!emailOk(email)) { erroLogin("Use o seu e-mail @staffassessoria.com."); return; }
       erroLogin("");
       $("login-email").value = email;
       $("login-quem").textContent = email;
@@ -199,6 +205,25 @@
     chamar("/auth/v1/logout", { metodo: "POST", token: t }).then(fim, fim);
   }
   $("btn-sair").addEventListener("click", sair);
+  $("trocar-sair").addEventListener("click", sair);
+
+  // trocar a senha provisória pela senha da pessoa
+  $("form-trocar").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var f = this, s1 = $("tr-senha").value, s2 = $("tr-senha2").value;
+    var erro = s1.length < 10 || !/[a-zA-Z]/.test(s1) || !/[0-9]/.test(s1) ? "A senha precisa ter pelo menos 10 caracteres, com letras e números."
+      : s1 !== s2 ? "As duas senhas não são iguais." : "";
+    msg("trocar-msg", erro);
+    if (erro) return;
+    ocupado(f, true);
+    token().then(function (t) {
+      return chamar("/auth/v1/user", { metodo: "PUT", token: t, corpo: { password: s1, data: { trocar_senha: false } } });
+    }).then(function () {
+      $("tr-senha").value = ""; $("tr-senha2").value = "";
+      return entrarNoPainel();
+    }).catch(function (e) { msg("trocar-msg", e.message.charAt(0).toUpperCase() + e.message.slice(1) + "."); })
+      .then(function () { ocupado(f, false); });
+  });
   $("sem-acesso-sair").addEventListener("click", sair);
 
   // ------------------------------------------------------------ validação (igual ao servidor.py)
@@ -466,6 +491,48 @@
     "/api/sped/processar": function () {
       return pedir("sped_processar", {}).then(function () { return { ok: true, pendente: true }; });
     },
+    "/api/nfa": function () {
+      var campos = "id,codigo,empresa,resumo,total,situacao,motivo,conferencia,conf_hash,numero,chave,arquivo,pedido_por,autorizado_por,pedido_em,atualizado_em";
+      return Promise.all([
+        rest("GET", "notas_avulsas?select=" + campos + "&order=pedido_em.desc&limit=300"),
+        rest("GET", "robo_pedidos?status=eq.pendente&tipo=in.(nfa_emitir,nfa_descartar,nfa_refazer)&select=tipo,dados&order=id").catch(function () { return []; })
+      ]).then(function (r) {
+        var pend = {}, txt = { nfa_emitir: "Ok de emissão enviado: o computador do escritório emite em até 5 minutos.",
+          nfa_descartar: "Descarte pedido: o computador aplica em até 5 minutos.", nfa_refazer: "Nova tentativa pedida: em até 5 minutos." };
+        (r[1] || []).forEach(function (p) { if (p.dados && p.dados.id) pend[p.dados.id] = txt[p.tipo] || ""; });
+        return { itens: r[0] || [], admin: PAPEL === "admin", pend: pend };
+      }, function () {
+        return { itens: [], admin: PAPEL === "admin", erro: "A aba ainda não está ligada ao banco: falta rodar o SQL 12 (notas avulsas) no Supabase." };
+      });
+    },
+    "/api/nfa/novo": function (b) {
+      if (PAPEL !== "admin" && PAPEL !== "editor") return Promise.reject(new Error("seu acesso é só para ver"));
+      if (!window.crypto || !crypto.subtle) return Promise.reject(new Error("este navegador não consegue cifrar o pedido; use o Chrome ou o Edge atualizados"));
+      return geral().then(function (g) {
+        if (!g.dados.chave_envio) throw new Error("o computador do escritório ainda não preparou o envio seguro; tente de novo em 5 minutos");
+        return cifrarParaComputador(g.dados.chave_envio, b.nota);
+      }).then(function (env) {
+        return rest("POST", "notas_avulsas", {
+          codigo: texto(b.codigo, 10), empresa: texto(b.empresa, 150), resumo: texto(b.resumo, 300), total: texto(b.total, 30), dados: env
+        }, "return=minimal");
+      }).then(function () { return { ok: true, pendente: true }; });
+    },
+    "/api/nfa/emitir": function (b) {
+      if (PAPEL !== "admin") return Promise.reject(new Error("só o administrador (Hugo) autoriza a emissão"));
+      var id = String((b && b.id) || ""), h = String((b && b.hash) || "");
+      if (!/^[A-Za-z0-9-]{1,40}$/.test(id) || !/^[0-9a-f]{64}$/.test(h)) return Promise.reject(new Error("pedido de nota inválido"));
+      return pedir("nfa_emitir", { id: id, hash: h }).then(function () { return { ok: true, pendente: true }; });
+    },
+    "/api/nfa/descartar": function (b) {
+      var id = String((b && b.id) || "");
+      if (!/^[A-Za-z0-9-]{1,40}$/.test(id)) return Promise.reject(new Error("pedido de nota inválido"));
+      return pedir("nfa_descartar", { id: id }).then(function () { return { ok: true, pendente: true }; });
+    },
+    "/api/nfa/refazer": function (b) {
+      var id = String((b && b.id) || "");
+      if (!/^[A-Za-z0-9-]{1,40}$/.test(id)) return Promise.reject(new Error("pedido de nota inválido"));
+      return pedir("nfa_refazer", { id: id }).then(function () { return { ok: true, pendente: true }; });
+    },
     "/api/nfse": function () {
       return Promise.all([
         geral(),
@@ -509,8 +576,51 @@
   }
   function erroEquipe(t) { msg("equipe-msg", t); }
 
+  function souAtendimento() { return !!SESSAO && String(SESSAO.email || "").toLowerCase() === ATENDIMENTO; }
+
+  // senha provisória: 12 caracteres sem os que confundem (0/O, 1/l/I)
+  function senhaProvisoria() {
+    var alf = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789", s = "", n = new Uint32Array(12);
+    do {
+      crypto.getRandomValues(n);
+      s = Array.prototype.map.call(n, function (x) { return alf.charAt(x % alf.length); }).join("");
+    } while (!/[0-9]/.test(s) || !/[a-z]/.test(s) || !/[A-Z]/.test(s));
+    return s;
+  }
+  function mostrarConvite(email, senha, nova) {
+    $("convite-tit").textContent = nova ? "Senha nova pronta" : "Convite pronto";
+    $("convite-texto").textContent = (nova ? "Sua senha da área da equipe foi trocada." : "Você foi convidado(a) para a área da equipe da Staff.") +
+      "\nEndereço: " + location.origin + location.pathname +
+      "\nE-mail: " + email + "\nSenha provisória: " + senha +
+      "\nNo primeiro acesso você cria a sua senha.";
+    $("convite-ok").hidden = false;
+    $("convite-ok").scrollIntoView({ block: "nearest" });
+    $("convite-copiar").focus();
+  }
+  $("convite-copiar").addEventListener("click", function () {
+    var t = $("convite-texto").textContent;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () {
+      window.PAINEL.toast("Mensagem copiada. Cole no WhatsApp da pessoa.");
+    }, function () { window.PAINEL.toast("Não deu para copiar sozinho: selecione o texto e copie."); });
+  });
+  $("convite-fechar").addEventListener("click", function () { $("convite-texto").textContent = ""; $("convite-ok").hidden = true; });
+
+  function convidar(email, nome, papel, nova) {
+    var senha = senhaProvisoria();
+    return rest("POST", "rpc/convidar_usuario", { p_email: email, p_nome: nome, p_papel: papel, p_senha: senha }).then(function () {
+      mostrarConvite(email, senha, nova);
+      carregarEquipe();
+    }, function (e) {
+      if (/convidar_usuario|PGRST202|function/i.test(e.message)) throw new Error("falta rodar o SQL 13 (convite de usuários) no Supabase");
+      throw e;
+    });
+  }
+
   function carregarEquipe() {
     if (PAPEL !== "admin") return;
+    var pode = souAtendimento();
+    $("form-equipe").hidden = !pode;
+    $("eq-so-ver").hidden = pode;
     rest("GET", "equipe?select=email,nome,papel,ativo&order=papel,email").then(function (lista) {
       var tb = $("equipe-linhas");
       tb.textContent = "";
@@ -522,9 +632,10 @@
           if (p.papel === k) o.selected = true;
           sel.appendChild(o);
         });
-        if (eu || robo) sel.disabled = true;
+        if (eu || robo || !pode) sel.disabled = true;
         var acoes = [];
-        if (!eu && !robo) {
+        if (pode && !eu && !robo) {
+          acoes.push(el("button", { type: "button", classe: "btn btn-acao", "data-email": p.email, "data-nome": p.nome || "", "data-papel": p.papel, "data-acao": "senha", texto: "Gerar nova senha" }));
           acoes.push(el("button", { type: "button", classe: "btn btn-acao", "data-email": p.email, "data-acao": p.ativo ? "inativar" : "reativar", texto: p.ativo ? "Inativar" : "Reativar" }));
           acoes.push(el("button", { type: "button", classe: "btn btn-acao", "data-email": p.email, "data-acao": "excluir", texto: "Remover" }));
         }
@@ -545,15 +656,13 @@
     ev.preventDefault();
     var f = this, email = $("eq-email").value.trim().toLowerCase();
     var nome = texto($("eq-nome").value, 80), papel = $("eq-papel").value;
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { erroEquipe("Digite um e-mail válido."); return; }
+    if (!emailOk(email)) { erroEquipe("Use um e-mail @staffassessoria.com."); return; }
+    if (email === ATENDIMENTO) { erroEquipe("O atendimento@ já tem acesso."); return; }
+    erroEquipe("");
     ocupado(f, true);
-    rest("POST", "equipe", { email: email, nome: nome, papel: papel, ativo: true }, "return=minimal").then(function () {
-      f.reset();
-      window.PAINEL.toast(email + " liberado. Crie a senha dele no Supabase (Authentication > Users > Add user).");
-      carregarEquipe();
-    }).catch(function (e) {
-      erroEquipe(/duplicate|23505|conflict/i.test(e.message) || e.status === 409 ? "Este e-mail já está na lista." : "Erro: " + e.message);
-    }).then(function () { ocupado(f, false); });
+    convidar(email, nome, papel, false).then(function () { f.reset(); })
+      .catch(function (e) { erroEquipe("Erro: " + e.message + "."); })
+      .then(function () { ocupado(f, false); });
   });
 
   $("equipe-linhas").addEventListener("change", function (ev) {
@@ -569,8 +678,13 @@
     if (!b) return;
     var email = b.getAttribute("data-email"), acao = b.getAttribute("data-acao");
     var filtro = "equipe?email=eq." + encodeURIComponent(email), p;
+    if (acao === "senha") {
+      if (!confirm("Gerar uma senha provisória nova para " + email + "?\n\nA senha antiga deixa de valer na hora.")) return;
+      convidar(email, b.getAttribute("data-nome"), b.getAttribute("data-papel"), true).catch(function (e) { erroEquipe("Erro: " + e.message + "."); });
+      return;
+    }
     if (acao === "excluir") {
-      if (!confirm("Remover " + email + " da equipe? A pessoa perde o acesso na hora.")) return;
+      if (!confirm("Remover " + email + " da lista? A pessoa perde o acesso na hora.")) return;
       p = rest("DELETE", filtro, undefined, "return=minimal");
     } else {
       p = rest("PATCH", filtro, { ativo: acao === "reativar" }, "return=minimal");

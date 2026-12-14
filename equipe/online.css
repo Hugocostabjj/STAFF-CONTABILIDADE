@@ -74,3 +74,19 @@ body:not(.sem-login) .acesso { display: none; }
 .acesso-ou + .btn-google { margin-top: .8rem; }
 .acesso .acesso-dica { margin: 1rem 0 0; color: var(--texto-2); font-size: .9rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Usuários: convite com senha provisória (14/12/2026) */
+.form-equipe { grid-template-columns: 2fr 1.4fr 1.2fr auto; }
+.convite-ok {
+  margin: 0 0 1rem; padding: 1rem 1.1rem; border: 1px solid var(--ok); border-radius: var(--raio);
+  background: var(--ok-bg);
+}
+.convite-ok h3 { margin: 0 0 .3rem; font-size: 1.05rem; }
+.convite-ok p { margin: 0 0 .6rem; }
+.convite-texto {
+  margin: 0 0 .8rem; padding: .8rem; border-radius: 8px; background: var(--superficie); border: 1px solid var(--linha);
+  font: 600 .95rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+}
+.convite-botoes { display: flex; gap: .6rem; flex-wrap: wrap; }
+#tela-trocar .btn-link { margin-top: .6rem; padding-left: 0; }
+.sem-login .casca { display: none; }

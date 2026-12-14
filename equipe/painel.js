@@ -550,20 +550,55 @@
       t.tabIndex = sel ? 0 : -1;
       $("aba-" + k).hidden = !sel;
     });
-    $("btn-novo").hidden = qual !== "venc";
     if (foco) $("tab-" + qual).focus();
-    if (qual === "robo") carregarRobo();
+    menuLateral(false);
+    window.scrollTo(0, 0);
+    if (qual === "robo" || qual === "clientes") carregarRobo();
     document.dispatchEvent(new CustomEvent("painel:aba", { detail: qual }));
   }
   Array.prototype.forEach.call(document.querySelectorAll(".abas-in [role=tab]"), function (t) {
     t.addEventListener("click", function () { mostrarAba(t.id.slice(4)); });
   });
   document.querySelector(".abas-in").addEventListener("keydown", function (ev) {
-    if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
+    var frente = ev.key === "ArrowDown" || ev.key === "ArrowRight", tras = ev.key === "ArrowUp" || ev.key === "ArrowLeft";
+    if (!frente && !tras) return;
     ev.preventDefault();
     var abas = abasVisiveis(), i = abas.indexOf(ABA);
-    mostrarAba(abas[(i + (ev.key === "ArrowRight" ? 1 : abas.length - 1)) % abas.length], true);
+    mostrarAba(abas[(i + (frente ? 1 : abas.length - 1)) % abas.length], true);
   });
+
+  // menu lateral no celular (botão ☰ no topo)
+  function menuLateral(abrir) {
+    var b = $("btn-menu");
+    if (!b) return;
+    $("lateral").classList.toggle("aberta", !!abrir);
+    document.body.classList.toggle("menu-aberto", !!abrir);
+    b.setAttribute("aria-expanded", abrir ? "true" : "false");
+    if (abrir) { var t = document.querySelector('.lateral [aria-selected="true"]'); if (t) t.focus(); }
+  }
+  $("btn-menu").addEventListener("click", function () { menuLateral(!$("lateral").classList.contains("aberta")); });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && $("lateral").classList.contains("aberta")) { menuLateral(false); $("btn-menu").focus(); }
+  });
+  document.addEventListener("click", function (ev) {
+    if (document.body.classList.contains("menu-aberto") && !ev.target.closest("#lateral, #btn-menu")) menuLateral(false);
+  });
+
+  // aparência: claro, escuro ou automático (igual ao computador/celular). Fica só neste navegador.
+  var TEMA_CHAVE = "staff-tema";
+  function aplicarTema(t) {
+    if (t !== "claro" && t !== "escuro") t = "auto";
+    if (t === "auto") document.documentElement.removeAttribute("data-tema");
+    else document.documentElement.setAttribute("data-tema", t);
+    Array.prototype.forEach.call(document.querySelectorAll(".tema-op"), function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-tema") === t ? "true" : "false");
+    });
+    try { localStorage.setItem(TEMA_CHAVE, t); } catch (e) { /* sem armazenamento: vale só agora */ }
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".tema-op"), function (b) {
+    b.addEventListener("click", function () { aplicarTema(b.getAttribute("data-tema")); });
+  });
+  (function () { var t = "auto"; try { t = localStorage.getItem(TEMA_CHAVE) || "auto"; } catch (e) { t = "auto"; } aplicarTema(t); })();
 
   $("btn-importar").addEventListener("click", function () {
     if (!confirm("Trazer para a lista os certificados e-CNPJ instalados neste Windows?\n\nSó entram os que ainda não estão na lista (mesmo CNPJ e mesma data de vencimento). Depois confira o nome e o código de cada um.")) return;
@@ -583,7 +618,7 @@
       renderRobo();
       renderCarteiraTudo();
       clearTimeout(roboTimer);
-      if (j.rodando && ABA === "robo") roboTimer = setTimeout(carregarRobo, window.PAINEL_INTERVALO_ROBO || 4000);
+      if (j.rodando && (ABA === "robo" || ABA === "clientes")) roboTimer = setTimeout(carregarRobo, window.PAINEL_INTERVALO_ROBO || 4000);
     }).catch(function (e) { erroGeral("Erro: " + e.message + "."); });
   }
 
@@ -1041,9 +1076,8 @@
     preencherResponsaveis();
     if (pessoa !== undefined) $("ct-resp").value = pessoa;
     if (filtro !== undefined) $("ct-filtro").value = filtro;
-    mostrarAba("robo");
+    mostrarAba("clientes");
     renderCarteira();
-    $("ct-tit").scrollIntoView({ block: "start" });
   }
   document.querySelectorAll("[data-ir-filtro]").forEach(function (b) {
     b.addEventListener("click", function () { irParaCarteira(b.getAttribute("data-ir-filtro"), ""); });
@@ -1140,7 +1174,9 @@
         b.setAttribute("aria-label", "Editar responsáveis e situação de " + e.nome);
         acoes.push(b);
       }
-      var empCel = [el("span", { classe: "cli-nome", texto: e.nome }),
+      var nomeB = el("button", { type: "button", classe: "link-ficha", "data-ficha": e.codigo, texto: e.nome });
+      nomeB.setAttribute("aria-label", "Abrir a ficha de " + e.nome);
+      var empCel = [nomeB,
         el("span", { classe: "mini", texto: "Código " + e.codigo + (l.doc ? " · " + (l.doc.length === 14 ? cnpjFmt(l.doc) : "CPF ***." + l.doc.slice(3, 6) + "." + l.doc.slice(6, 9) + "-**") : "") })];
       if (l.sitEmp.selos.length) {
         empCel.push(el("span", { classe: "selos-emp" }, l.sitEmp.selos.map(function (x) { return chip([x[0], x[1]], x[2]); })));
@@ -1162,12 +1198,69 @@
   $("ct-setor").addEventListener("change", function () { $("ct-resp").value = ""; renderCarteira(); });
   $("ct-busca").addEventListener("input", renderCarteira);
 
+  // ficha do cliente: tudo o que o painel sabe da empresa, num lugar só
+  function linhaDaEmpresa(cod) {
+    return linhasCarteira().concat(linhasCarteira(true)).filter(function (l) { return l.e.codigo === cod; })[0] || null;
+  }
+  function fichaItem(rot, valor) {
+    return el("div", { classe: "fc-item" }, [el("dt", { texto: rot }), el("dd", null, Array.isArray(valor) ? valor : [valor])]);
+  }
+  function abrirFicha(cod) {
+    var l = linhaDaEmpresa(cod);
+    if (!l) return;
+    var e = l.e, n = l.nfse, doc = l.doc;
+    $("dlg-cliente-tit").textContent = e.nome;
+    $("fc-sub").textContent = "Código " + e.codigo + (doc ? " · " + (doc.length === 14 ? "CNPJ " + cnpjFmt(doc) : "Pessoa física (CPF)") : " · sem CNPJ");
+    var sit = l.sitEmp.selos.length ? l.sitEmp.selos.map(function (x) { return chip([x[0], x[1]], x[2]); })
+      : [chip(["ok", "Ativa no escritório"])];
+    var rf = String(e.situacao_rf || "").toUpperCase();
+    var rfTxt = rf ? rfTexto(rf) + (e.situacao_rf_data ? " desde " + dataBr(e.situacao_rf_data) : "") : "ainda não consultada";
+    var nfTxt = n ? n.prestadas + " prestada(s) e " + n.tomadas + " tomada(s)" + (n.canceladas ? ", " + n.canceladas + " cancelada(s)" : "") : "";
+    var cert = l.cert;
+    var certVal = cert ? [el("span", { classe: "selo " + l.certSit, texto: textoSituacao(cert) }),
+      el("span", { classe: "mini", texto: [cert.tipo, cert.vence_em ? "vence em " + dataBr(cert.vence_em) : "", cert.responsavel ? "responsável: " + cert.responsavel : ""].filter(Boolean).join(" · ") })]
+      : [el("span", { classe: "selo nao_cad", texto: "Não cadastrado" })];
+    var corpo = $("fc-corpo");
+    corpo.textContent = "";
+    corpo.appendChild(el("h3", { classe: "fc-tit", texto: "Situação" }));
+    corpo.appendChild(el("dl", { classe: "fc-grade" }, [
+      fichaItem("No escritório", sit),
+      fichaItem("Na Receita Federal", rfTxt)
+    ]));
+    corpo.appendChild(el("h3", { classe: "fc-tit", texto: "Responsáveis" }));
+    corpo.appendChild(el("dl", { classe: "fc-grade" }, ["fiscal", "contabil", "pessoal", "legal"].map(function (k) {
+      return fichaItem(SETORES[k], e[k] || "Sem responsável");
+    })));
+    corpo.appendChild(el("h3", { classe: "fc-tit", texto: "Notas e certificado" }));
+    corpo.appendChild(el("dl", { classe: "fc-grade" }, [
+      fichaItem("Procuração para a Staff (NFS-e)", [chip(PROC_TXT[l.proc] || PROC_TXT.nao_testado)].concat(
+        l.proc === "pendente" ? [el("span", { classe: "mini", texto: "Pedir no e-CAC: procuração para o CNPJ da Staff com o serviço NFS-e" })]
+          : (n && n.mensagem && l.proc === "erro") ? [el("span", { classe: "mini", texto: n.mensagem })] : [])),
+      fichaItem(ROBO.competencia_atual ? "NFS-e de " + mesCompetencia() : "NFS-e do mês", [chip(NFSE_TXT[l.nf] || NFSE_TXT.pendente)].concat(nfTxt ? [el("span", { classe: "mini", texto: nfTxt })] : [])),
+      fichaItem("Certificado digital", certVal)
+    ]));
+    $("fc-editar").hidden = !window.PAINEL_API;
+    $("fc-editar").setAttribute("data-empresa", e.codigo);
+    $("dlg-cliente").showModal();
+  }
+  $("ct-linhas").addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-ficha]");
+    if (b) abrirFicha(b.getAttribute("data-ficha"));
+  });
+  $("fc-editar").addEventListener("click", function () {
+    var cod = this.getAttribute("data-empresa");
+    $("dlg-cliente").close();
+    abrirEdicao(cod);
+  });
+
   // editar empresa (responsáveis) — só na versão online, onde a lista fica guardada
   var EMP_EDIT = null;
   $("ct-linhas").addEventListener("click", function (ev) {
     var b = ev.target.closest("[data-empresa]");
-    if (!b) return;
-    EMP_EDIT = (DADOS.empresas || []).filter(function (e) { return e.codigo === b.getAttribute("data-empresa"); })[0];
+    if (b) abrirEdicao(b.getAttribute("data-empresa"));
+  });
+  function abrirEdicao(cod) {
+    EMP_EDIT = (DADOS.empresas || []).filter(function (e) { return e.codigo === cod; })[0];
     if (!EMP_EDIT) return;
     ["codigo", "nome", "cnpj", "fiscal", "contabil", "pessoal", "legal"].forEach(function (k) { $("em-" + k).value = EMP_EDIT[k] || ""; });
     $("em-codigo").readOnly = true;
@@ -1183,7 +1276,7 @@
     $("erro-empresa").hidden = true;
     $("dlg-empresa").showModal();
     $("em-fiscal").focus();
-  });
+  }
   $("form-empresa").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var item = {};
@@ -1611,7 +1704,7 @@
       RB = j || {};
       renderRobos();
     }).catch(function (e) { erroGeral("Erro: " + e.message + "."); })
-      .then(function () { if (ABA === "robos") rbTimer = setTimeout(carregarRobos, 60000); });
+      .then(function () { if (ABA === "robos" || ABA === "mei") rbTimer = setTimeout(carregarRobos, 60000); });
   }
   function rbQuando(iso) {
     if (!iso) return "—";
@@ -1692,7 +1785,7 @@
       ["aguardando autorização", rbNum(s.prontos)],
       ["transmitidos", rbNum(s.transmitidos)],
       ["com erro ou recusados", (s.erros || 0) + (s.recusados || 0)]
-    ], null, "sped", "SPED"));
+    ], null, "sped", "Robô do SPED"));
 
     var a = R.arquivista || {}, t = a.totais || {};
     var pcs = (a.computadores || []).map(function (p) {
@@ -1715,7 +1808,7 @@
       ["MEIs em dia", rbNum(m.em_dia)]
     ], [
       el("p", { classe: "rb-aviso", texto: "Aqui é só conferência: a situação é lida no PGMEI nos dias 10 e 23. As guias são emitidas pela equipe na conversa do Robô do DAS-MEI." })
-    ]));
+    ], "mei", "Robô do DAS-MEI"));
     renderRelacaoMei(m);
   }
   // "01/2021 … 12/2021" vira "2021 (12 meses)"; ano incompleto lista os meses
@@ -1753,9 +1846,270 @@
     $("rb-mei-obs").textContent = obs.join(" ");
   }
   $("rb-atualizar").addEventListener("click", carregarRobos);
-  document.addEventListener("painel:aba", function (ev) { if (ev.detail === "robos") carregarRobos(); });
+  document.addEventListener("painel:aba", function (ev) { if (ev.detail === "robos" || ev.detail === "mei") carregarRobos(); });
 
-  window.PAINEL = { carregar: carregar, carregarRobo: carregarRobo, carregarSped: carregarSped, carregarRobos: carregarRobos, toast: toast, erroGeral: erroGeral };
-  $("btn-novo").hidden = true;   // abre no Painel; o botão de cadastro aparece na aba Certificados
+  // ------------------------------------------------------------ aba Emissão de notas (NFA-e SEFAZ-PI)
+  var NFA = { itens: [], admin: false, pend: {} }, nfaTimer = null, NFA_ABERTA = null;
+  var NFA_NATUREZAS = [   // [valor no site, texto] · a primeira é a escolhida ao abrir
+    ["39", "Venda de Merc. Adquirida ou Rec. de Terceiros"], ["38", "Venda de Produção do Estabelecimento"],
+    ["40", "Venda de Prod. do Estabelecimento, Fora do Estab."], ["41", "Remessa para Venda Fora do Estabelecimento"],
+    ["18", "Op. com Bens do Ativo Imob. e Material de Uso ou Consumo"], ["19", "Outras Saídas de Mercadorias ou Prestações de Serviços"],
+    ["45", "Venda de Gado com GTA"], ["12", "Remessa em bonificação, doação ou brinde"], ["10", "Devolução de compra para comercialização"]
+  ];
+  var NFA_FRETES = { SEM_FRETE: "Sem frete", POR_CONTA_REMETENTE: "Por conta de quem vende", POR_CONTA_DESTINATARIO: "Por conta de quem compra", POR_CONTA_TERCEIROS: "Por conta de terceiros" };
+  var NFA_UNIDADES = ["UN", "UND", "KG", "G", "TON", "CX", "PCT", "FD", "DZ", "CENTO", "MIL", "L", "LT", "ML", "M", "M2", "M3",
+                      "SC", "SC 50KG", "SC 60KG", "SACO 30kg", "CJ", "JG", "BALDE", "CARRADA", "LATA", "BAR", "CM"];
+  var NFA_ROTULO = {
+    pedido: "Na fila do robô", preparando: "Robô preenchendo o site", aguardando_ok: "Pronta – aguardando o ok do Hugo",
+    autorizada: "Autorizada – o robô vai emitir", emitindo: "Emitindo (conferir no site se demorar)", emitida: "Emitida",
+    aguardando_pagamento: "Gerou DAR – aguardando pagamento", erro: "Erro", descartada: "Descartada"
+  };
+  var NFA_GRUPO = {
+    erro: "atencao", aguardando_ok: "pronto", pedido: "andamento", preparando: "andamento", autorizada: "andamento",
+    emitindo: "andamento", aguardando_pagamento: "andamento", emitida: "feito", descartada: ""
+  };
+  var NFA_CLASSE = { atencao: "sp-atencao", pronto: "sp-pronto", andamento: "sp-andamento", feito: "sp-transmitido", "": "sp-outro" };
+
+  function carregarNfa() {
+    clearTimeout(nfaTimer);
+    return api("/api/nfa").then(function (j) {
+      NFA = { itens: j.itens || [], admin: !!j.admin, pend: j.pend || {}, erro: j.erro || "" };
+      renderNfa();
+      if (ABA === "nfa") nfaTimer = setTimeout(carregarNfa, 20000);
+    }).catch(function (e) { $("nfa-frase").textContent = "Não consegui carregar: " + e.message; });
+  }
+
+  function nfaFiltrados() {
+    var sit = $("nfa-situacao").value, busca = semAcento($("nfa-busca").value.trim());
+    return NFA.itens.filter(function (i) {
+      if (sit === "descartada") { if (i.situacao !== "descartada") return false; }
+      else if (i.situacao === "descartada") return false;
+      else if (sit && NFA_GRUPO[i.situacao] !== sit) return false;
+      if (busca && semAcento(i.codigo + " " + i.empresa + " " + i.resumo).indexOf(busca) < 0) return false;
+      return true;
+    });
+  }
+
+  function renderNfa() {
+    var cont = { atencao: 0, pronto: 0, andamento: 0, feito: 0 };
+    NFA.itens.forEach(function (i) { var g = NFA_GRUPO[i.situacao]; if (g) cont[g]++; });
+    Object.keys(cont).forEach(function (k) { $("nfa-n-" + k).textContent = cont[k]; });
+    $("nfa-frase").textContent = NFA.erro ? NFA.erro
+      : (cont.pronto ? cont.pronto + " nota(s) pronta(s) esperando o ok do Hugo. " : "") +
+        (NFA.itens.length ? NFA.itens.length + " pedido(s) de nota." : "Nenhum pedido de nota ainda.");
+    var lista = nfaFiltrados(), tb = $("nfa-linhas");
+    tb.textContent = "";
+    lista.forEach(function (i) {
+      var g = NFA_GRUPO[i.situacao] || "";
+      var sit = el("td", { "data-rotulo": "Situação" }, [el("span", { classe: "sp-sit " + NFA_CLASSE[g], texto: NFA_ROTULO[i.situacao] || i.situacao })]);
+      if (i.motivo) sit.appendChild(el("span", { classe: "mini", texto: i.motivo }));
+      if (NFA.pend && NFA.pend[i.id]) sit.appendChild(el("span", { classe: "mini", texto: NFA.pend[i.id] }));
+      var nota = el("td", { "data-rotulo": "Nota" });
+      if (i.numero) nota.appendChild(el("strong", { texto: "Nº " + i.numero }));
+      if (i.chave) nota.appendChild(el("span", { classe: "mini", texto: "Chave " + i.chave }));
+      if (i.total) nota.appendChild(el("span", { classe: "mini", texto: "Total R$ " + i.total }));
+      if (i.arquivo) nota.appendChild(el("span", { classe: "mini", texto: i.arquivo }));
+      var acoes = [];
+      if (i.conferencia) acoes.push(el("button", { type: "button", classe: "btn btn-acao" + (i.situacao === "aguardando_ok" ? " principal" : ""), "data-nfa-ver": i.id,
+        texto: i.situacao === "aguardando_ok" && NFA.admin ? "Conferir e emitir" : "Ver resumo" }));
+      if (i.situacao === "erro" && !/CONFIRA NO SITE/.test(i.motivo || "")) acoes.push(el("button", { type: "button", classe: "btn btn-acao", "data-nfa-refazer": i.id, texto: "Tentar de novo" }));
+      if (["pedido", "aguardando_ok", "erro"].indexOf(i.situacao) >= 0) acoes.push(el("button", { type: "button", classe: "btn btn-acao", "data-nfa-descartar": i.id, texto: "Descartar" }));
+      tb.appendChild(el("tr", null, [
+        el("td", { "data-rotulo": "Empresa" }, [el("strong", { texto: (i.codigo || "?") + " " }), document.createTextNode(i.empresa || "")]),
+        el("td", { "data-rotulo": "Pedido", texto: i.resumo || "" }),
+        sit,
+        nota,
+        el("td", { "data-rotulo": "Pedido por", texto: i.pedido_por || "" }),
+        el("td", { "data-rotulo": "Atualizado", texto: i.atualizado_em ? dataHoraBr(i.atualizado_em) : "" }),
+        el("td", null, [el("div", { classe: "nfa-acoes" }, acoes)])
+      ]));
+    });
+    $("nfa-vazio").hidden = lista.length > 0;
+  }
+
+  function nfaPorId(id) { return NFA.itens.filter(function (i) { return i.id === id; })[0]; }
+
+  $("nfa-linhas").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button");
+    if (!b) return;
+    var id = b.getAttribute("data-nfa-ver") || b.getAttribute("data-nfa-refazer") || b.getAttribute("data-nfa-descartar");
+    var i = nfaPorId(id);
+    if (!i) return;
+    if (b.hasAttribute("data-nfa-ver")) return abrirConferencia(i);
+    if (b.hasAttribute("data-nfa-refazer")) {
+      return api("/api/nfa/refazer", { id: i.id }).then(function (r) {
+        toast(r.pendente ? "Pedido enviado: o robô tenta de novo em até 5 minutos." : "O robô vai tentar de novo agora.");
+        return carregarNfa();
+      }).catch(function (e) { erroGeral(e.message); });
+    }
+    if (!confirm("Descartar o pedido de nota de " + i.codigo + " " + i.empresa + "?\n\n" + (i.resumo || ""))) return;
+    api("/api/nfa/descartar", { id: i.id }).then(function (r) {
+      toast(r.pendente ? "Pedido enviado: some da lista em até 5 minutos." : "Pedido descartado.");
+      return carregarNfa();
+    }).catch(function (e) { erroGeral(e.message); });
+  });
+
+  function abrirConferencia(i) {
+    NFA_ABERTA = { id: i.id, hash: i.conf_hash };
+    var ul = $("nfa-conf-linhas");
+    ul.textContent = "";
+    String(i.conferencia || "").split("\n").forEach(function (l) {
+      if (l) ul.appendChild(el("li", { classe: /TOTAL DA NOTA/.test(l) ? "nfa-total" : "", texto: l }));
+    });
+    var pode = NFA.admin && i.situacao === "aguardando_ok" && i.conf_hash;
+    $("nfa-emitir").hidden = !pode;
+    $("nfa-conf-aviso").hidden = !pode;
+    $("nfa-conf-sub").textContent = "Resumo da tela de Confirmação do site da SEFAZ · " + (i.codigo || "") + " " + (i.empresa || "") +
+      (pode ? "" : " · " + (NFA_ROTULO[i.situacao] || i.situacao));
+    $("dlg-nfa-conf").showModal();
+  }
+
+  $("nfa-emitir").addEventListener("click", function () {
+    var i = NFA_ABERTA && nfaPorId(NFA_ABERTA.id);
+    if (!i) return;
+    if (!confirm("EMITIR a nota de " + i.codigo + " " + i.empresa + " no site da SEFAZ?\n\n" + (i.resumo || "") + "\nTotal R$ " + (i.total || "?") +
+                 "\n\nDepois de emitida, só dá para cancelar pelo site da SEFAZ.")) return;
+    var b = this;
+    b.setAttribute("aria-disabled", "true");
+    api("/api/nfa/emitir", { id: i.id, hash: NFA_ABERTA.hash }).then(function (r) {
+      $("dlg-nfa-conf").close();
+      toast(r.pendente ? "Ok enviado. O computador do escritório emite em até 5 minutos." : "Ok dado. O robô está emitindo.");
+      return carregarNfa();
+    }).catch(function (e) { erroGeral(e.message); })
+      .then(function () { b.removeAttribute("aria-disabled"); });
+  });
+
+  // ---------- novo pedido
+  function nfaEmpresas() {
+    return (DADOS.empresas || []).filter(function (e) { return e.ativo !== false && digitos(e.cnpj).length === 14; });
+  }
+  function nfaAcharEmpresa(txt) {
+    var t = semAcento(String(txt || "").trim()), cod = (t.match(/^(\d+)\b/) || [])[1];
+    return nfaEmpresas().filter(function (e) {
+      return (cod && String(e.codigo) === cod) || semAcento(e.codigo + " - " + e.nome) === t || semAcento(e.nome) === t;
+    })[0];
+  }
+  function nfaLinhaItem() {
+    var un = el("select", { "aria-label": "Unidade" });
+    NFA_UNIDADES.forEach(function (u) { un.appendChild(el("option", { value: u, texto: u })); });
+    var tr = el("tr", null, [
+      el("td", null, [el("input", { type: "text", maxlength: "120", "aria-label": "Descrição", "data-c": "descricao" })]),
+      el("td", null, [el("input", { type: "text", maxlength: "10", inputmode: "numeric", "aria-label": "NCM", "data-c": "ncm", placeholder: "00000000" })]),
+      el("td", null, [un]),
+      el("td", null, [el("input", { type: "text", inputmode: "decimal", "aria-label": "Quantidade", "data-c": "quantidade", placeholder: "1" })]),
+      el("td", null, [el("input", { type: "text", inputmode: "decimal", "aria-label": "Valor unitário", "data-c": "valor_unitario", placeholder: "0,00" })]),
+      el("td", { classe: "nfa-fecop" }, [el("input", { type: "checkbox", "aria-label": "Com FECOP", "data-c": "fecop" })]),
+      el("td", null, [el("button", { type: "button", classe: "btn btn-acao", "data-nfa-tira": "1", texto: "Tirar" })])
+    ]);
+    un.setAttribute("data-c", "unidade");
+    $("nfa-itens").appendChild(tr);
+  }
+  function nfaNumero(v) {
+    v = String(v || "").trim();
+    if (/,/.test(v)) v = v.replace(/\./g, "").replace(",", ".");
+    var n = Number(v);
+    return isFinite(n) ? n : NaN;
+  }
+  function nfaItens() {
+    return Array.prototype.map.call($("nfa-itens").querySelectorAll("tr"), function (tr) {
+      var it = {};
+      Array.prototype.forEach.call(tr.querySelectorAll("[data-c]"), function (c) { it[c.getAttribute("data-c")] = c.type === "checkbox" ? c.checked : c.value.trim(); });
+      return it;
+    }).filter(function (it) { return it.descricao || it.ncm || it.quantidade || it.valor_unitario; });
+  }
+  function nfaTotal() {
+    var t = 0;
+    nfaItens().forEach(function (it) { var q = nfaNumero(it.quantidade), v = nfaNumero(it.valor_unitario); if (q > 0 && v > 0) t += q * v; });
+    $("nfa-total").textContent = "Total: R$ " + moeda(t);
+    return t;
+  }
+  function erroNfa(t) { $("erro-nfa").textContent = t; $("erro-nfa").hidden = !t; }
+
+  $("nfa-nova").addEventListener("click", function () {
+    $("form-nfa").reset();
+    erroNfa("");
+    var dl = $("nfa-lista-empresas");
+    dl.textContent = "";
+    nfaEmpresas().forEach(function (e) { dl.appendChild(el("option", { value: e.codigo + " - " + e.nome })); });
+    var nat = $("nfa-natureza");
+    nat.textContent = "";
+    NFA_NATUREZAS.forEach(function (n) { nat.appendChild(el("option", { value: n[0], texto: n[1] })); });
+    var fr = $("nfa-frete");
+    fr.textContent = "";
+    Object.keys(NFA_FRETES).forEach(function (k) { fr.appendChild(el("option", { value: k, texto: NFA_FRETES[k] })); });
+    $("nfa-itens").textContent = "";
+    nfaLinhaItem();
+    nfaTotal();
+    $("nfa-empresa-info").textContent = "";
+    $("dlg-nfa").showModal();
+  });
+  $("nfa-empresa").addEventListener("change", function () {
+    var e = nfaAcharEmpresa(this.value);
+    $("nfa-empresa-info").textContent = e ? "CNPJ " + cnpjFmt(digitos(e.cnpj)) + (e.fiscal ? " · Fiscal: " + e.fiscal : "") : "Empresa não encontrada na lista (precisa ter CNPJ).";
+  });
+  $("nfa-mais").addEventListener("click", function () {
+    if ($("nfa-itens").querySelectorAll("tr").length >= 10) return toast("No máximo 10 produtos por nota.");
+    nfaLinhaItem();
+  });
+  $("nfa-itens").addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-nfa-tira]");
+    if (!b) return;
+    if ($("nfa-itens").querySelectorAll("tr").length > 1) b.closest("tr").remove();
+    nfaTotal();
+  });
+  $("nfa-itens").addEventListener("input", nfaTotal);
+
+  $("form-nfa").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    erroNfa("");
+    var emp = nfaAcharEmpresa($("nfa-empresa").value);
+    if (!emp) return erroNfa("Escolha a empresa da lista (código - nome).");
+    var doc = digitos($("nfa-d-doc").value);
+    if (doc.length !== 11 && doc.length !== 14) return erroNfa("CPF (11 números) ou CNPJ (14 números) do destinatário.");
+    if ($("nfa-d-nome").value.trim().length < 3) return erroNfa("Falta o nome do destinatário.");
+    if (digitos($("nfa-d-cep").value).length !== 8) return erroNfa("CEP do destinatário com 8 números.");
+    var itens = nfaItens();
+    if (!itens.length) return erroNfa("Coloque pelo menos um produto.");
+    for (var k = 0; k < itens.length; k++) {
+      var it = itens[k], n = k + 1;
+      if (it.descricao.length < 3) return erroNfa("Produto " + n + ": falta a descrição.");
+      if (digitos(it.ncm).length !== 8) return erroNfa("Produto " + n + ": NCM com 8 números.");
+      if (!(nfaNumero(it.quantidade) > 0)) return erroNfa("Produto " + n + ": quantidade inválida.");
+      if (!(nfaNumero(it.valor_unitario) > 0)) return erroNfa("Produto " + n + ": valor unitário inválido.");
+      it.quantidade = nfaNumero(it.quantidade);
+      it.valor_unitario = nfaNumero(it.valor_unitario);
+      it.ncm = digitos(it.ncm);
+    }
+    var nota = {
+      remetente: { cnpj: digitos(emp.cnpj), ie: digitos($("nfa-ie").value) },
+      destinatario: { doc: doc, nome: $("nfa-d-nome").value.trim().toUpperCase(), ie: digitos($("nfa-d-ie").value),
+        cep: digitos($("nfa-d-cep").value), numero: $("nfa-d-num").value.trim() || "SN", complemento: $("nfa-d-comp").value.trim(),
+        uf: ($("nfa-d-uf").value.trim() || "PI").toUpperCase(), cidade: $("nfa-d-cidade").value.trim(),
+        logradouro: $("nfa-d-rua").value.trim(), bairro: $("nfa-d-bairro").value.trim() },
+      natureza: $("nfa-natureza").value, frete: $("nfa-frete").value, info: $("nfa-info").value.trim(), itens: itens
+    };
+    var total = nfaTotal();
+    var quem = doc.length === 11 ? nota.destinatario.nome.split(/\s+/)[0] : nota.destinatario.nome;
+    var resumo = "Para " + quem + " · " + itens.length + " item(ns) · R$ " + moeda(total);
+    var b = $("btn-nfa-salvar");
+    b.setAttribute("aria-disabled", "true");
+    api("/api/nfa/novo", { nota: nota, codigo: String(emp.codigo), empresa: emp.nome, resumo: resumo, total: moeda(total) }).then(function () {
+      nota = null;
+      $("dlg-nfa").close();
+      toast("Pedido enviado. O robô prepara a nota e ela aparece aqui para o ok do Hugo.");
+      return carregarNfa();
+    }).catch(function (e) { erroNfa(e.message.charAt(0).toUpperCase() + e.message.slice(1) + "."); })
+      .then(function () { b.removeAttribute("aria-disabled"); });
+  });
+  $("dlg-nfa").addEventListener("close", function () { $("nfa-d-doc").value = ""; $("nfa-d-nome").value = ""; });
+
+  $("nfa-situacao").addEventListener("change", renderNfa);
+  $("nfa-busca").addEventListener("input", renderNfa);
+  Array.prototype.forEach.call(document.querySelectorAll("[data-nfa-filtro]"), function (b) {
+    b.addEventListener("click", function () { $("nfa-situacao").value = b.getAttribute("data-nfa-filtro"); renderNfa(); });
+  });
+  document.addEventListener("painel:aba", function (ev) { if (ev.detail === "nfa") carregarNfa(); });
+
+  window.PAINEL = { carregar: carregar, carregarRobo: carregarRobo, carregarSped: carregarSped, carregarRobos: carregarRobos, carregarNfa: carregarNfa, toast: toast, erroGeral: erroGeral };
   carregar().then(function () { return carregarRobo(); });
 })();
